@@ -10,6 +10,7 @@ import { route, projectOnRoute } from '../sim/course';
 
 type RGB = [number, number, number];
 const hex = (h: string): RGB => [parseInt(h.slice(1, 3), 16), parseInt(h.slice(3, 5), 16), parseInt(h.slice(5, 7), 16)];
+const HARD = new Set<number>([Surf.Bunker, Surf.Sand, Surf.Path, Surf.Road, Surf.Parking]);
 const sm = (t: number) => { const u = clamp((t - 0.5) * 1.6 + 0.5, 0, 1); return u * u * (3 - 2 * u); };
 const mix = (a: RGB, b: RGB, t: number): RGB => [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t];
 
@@ -50,29 +51,32 @@ export function buildTerrainTexture(s: GameState, size: number, out?: Uint8Array
     if (w10 > bw) { sf = s10; bw = w10; } if (w01 > bw) { sf = s01; bw = w01; } if (w11 > bw) { sf = s11; bw = w11; }
     const pure = s00 === s10 && s00 === s01 && s00 === s11;
     let c: RGB;
-    if (pure) c = C[sf] ?? meadow;
+    // les surfaces « dures » (sable, chemins, routes) sont dessinées nettes par le shader : ici on ne mélange
+    // que les gazons, sans halo de sable ou de gravier autour des bunkers et des chemins
+    const soft = [s00, s10, s01, s11].find((q) => !HARD.has(q)) ?? Surf.Meadow;
+    const cc = (q: number) => C[HARD.has(q) ? soft : q] ?? meadow;
+    if (pure && !HARD.has(sf)) c = C[sf] ?? meadow;
     else {
-      const a = C[s00] ?? meadow, b = C[s10] ?? meadow, d = C[s01] ?? meadow, e = C[s11] ?? meadow;
+      const a = cc(s00), b = cc(s10), d = cc(s01), e = cc(s11);
       c = [a[0] * w00 + b[0] * w10 + d[0] * w01 + e[0] * w11, a[1] * w00 + b[1] * w10 + d[1] * w01 + e[1] * w11, a[2] * w00 + b[2] * w10 + d[2] * w01 + e[2] * w11];
     }
     let stripe = 0;
     const n1 = valueNoise(x * 0.08, z * 0.08, 3), n2 = valueNoise(x * 0.5, z * 0.5, 4), n3 = hash2(i, j, 5);
     let k = 1 + (n1 - 0.5) * 0.14 + (n2 - 0.5) * 0.08 + (n3 - 0.5) * 0.05;
     const grassy = sf === Surf.Meadow || sf === Surf.Rough || sf === Surf.Forest || sf === Surf.Flowers || sf === Surf.DeepRough;
-    if (sf === Surf.Fairway || sf === Surf.Green || sf === Surf.Fringe || sf === Surf.Tee) {
-      // état d'entretien du trou le plus proche
-      let best = -1, bd = 60;
+    const TURF = (q: number) => q === Surf.Fairway || q === Surf.Green || q === Surf.Fringe || q === Surf.Tee;
+    if (TURF(s00) || TURF(s10) || TURF(s01) || TURF(s11)) {
+      // canal alpha = santé du gazon tondu du trou le plus proche (le shader en déduit sa couleur, avec des bords nets)
+      let best = -1, bd = 70;
       for (let h = 0; h < holes.length; h++) { const p = projectOnRoute(routes[h], [x, z]); if (p.off < bd) { bd = p.off; best = h; } }
-      if (best >= 0) {
-        const hc = holes[best].cond;
-        const cond = sf === Surf.Green || sf === Surf.Fringe ? hc.green : hc.fairway;
-        c = mix(c, dead, clamp((70 - cond) / 70, 0, 0.85));
-        const mowed = (holes[best] as { mowed?: number }).mowed;
-        const fresh = mowed !== undefined ? clamp(1 - (s.time.day - mowed) / 4, 0.25, 1) : 0.45;
-        stripe = sf === Surf.Green ? 255 : sf === Surf.Fringe ? 0 : Math.round(128 * fresh * clamp(cond / 80, 0.2, 1));
-      }
-      k = 1 + (n1 - 0.5) * 0.05 + (n3 - 0.5) * 0.025;
-    } else if (sf === Surf.Range) stripe = 110;
+      const turfAt = TURF(sf) ? sf : [s00, s10, s01, s11].find(TURF)!;
+      const hc = best >= 0 ? holes[best].cond : { green: 80, fairway: 80 };
+      const cond = turfAt === Surf.Green || turfAt === Surf.Fringe ? hc.green : hc.fairway;
+      const mowed = best >= 0 ? (holes[best] as { mowed?: number }).mowed : undefined;
+      const fresh = mowed !== undefined ? clamp(1 - (s.time.day - mowed) / 5, 0.6, 1) : 0.8;
+      stripe = Math.max(8, Math.round(255 * clamp(cond / 100, 0, 1) * fresh));
+      if (TURF(sf)) { c = mix(c, dead, clamp((70 - cond) / 70, 0, 0.85)); k = 1 + (n1 - 0.5) * 0.05 + (n3 - 0.5) * 0.025; }
+    } else if (sf === Surf.Range || [s00, s10, s01, s11].includes(Surf.Range)) stripe = 230;
     if (grassy) c = [c[0] * tint[0], c[1] * tint[1], c[2] * tint[2]];
     if (sf === Surf.Flowers) {
       const fl = hash2(Math.floor(x * 1.6), Math.floor(z * 1.6), 9);

@@ -41,47 +41,83 @@ function geos(): Record<Part, THREE.BufferGeometry> {
 
 interface Pose {
   hip: number; legL: number; legR: number; twist: number; bend: number; armLX: number; armRX: number; armZ: number; armIn: number; headX: number; club: boolean; bag: boolean; sitting: boolean;
+  /** rotation du bassin, transfert latéral, armé des poignets, rotation de tête, talon arrière levé */
+  pelvis: number; shift: number; cock: number; headY: number; heel: number;
 }
 
-const SWING: Partial<Record<Anim, { amp: number; dur: number; twist: number }>> = {
-  drive: { amp: 1, dur: 1.5, twist: 1.25 }, iron: { amp: 0.88, dur: 1.4, twist: 1.1 }, chip: { amp: 0.38, dur: 1.1, twist: 0.35 }, bunker: { amp: 0.62, dur: 1.2, twist: 0.6 }, putt: { amp: 0.16, dur: 1.0, twist: 0.05 },
+// Images clés d'un swing complet (u = fraction de la durée ; impact à u = 0,8, synchronisé avec le départ de la balle)
+//        u      bras    épaules bassin  transfert armé   flexion
+const KEYS: [number, number, number, number, number, number, number][] = [
+  [0.00, 0.00, 0.00, 0.00, 0.00, 0.15, 0.42],
+  [0.30, -1.20, 0.62, 0.22, -0.04, 0.75, 0.42],
+  [0.60, -2.45, 1.25, 0.45, -0.06, 1.45, 0.40],
+  [0.67, -2.35, 1.12, 0.22, 0.05, 1.55, 0.40],
+  [0.80, 0.05, 0.10, -0.50, 0.11, 0.10, 0.40],
+  [0.88, 1.55, -0.85, -0.95, 0.15, -0.45, 0.30],
+  [1.00, 2.55, -1.45, -1.20, 0.16, -1.10, 0.10],
+];
+const SWING: Partial<Record<Anim, { amp: number; dur: number; body: number }>> = {
+  drive: { amp: 1, dur: 1.875, body: 1 }, iron: { amp: 0.9, dur: 1.875, body: 0.9 }, bunker: { amp: 0.7, dur: 1.875, body: 0.6 }, chip: { amp: 0.36, dur: 1.875, body: 0.25 }, putt: { amp: 0.14, dur: 1.25, body: 0 },
 };
 
-/** angle des bras dans le plan de swing au temps t (0 = adresse) */
-function swingAngle(t: number, dur: number, amp: number) {
-  const back = dur * 0.6, down = dur * 0.78;
-  if (t <= 0) return 0;
-  if (t < back) { const u = t / back; return -2.7 * amp * (u * u * (3 - 2 * u)); }
-  if (t < down) { const u = (t - back) / (down - back); return -2.7 * amp + (2.7 * amp + 0.25 * amp) * (u * u); }
-  if (t < dur) { const u = (t - down) / (dur - down); return 0.25 * amp + 2.25 * amp * Math.sin((u * Math.PI) / 2); }
-  return 2.5 * amp;
+function interp(u: number) {
+  if (u <= 0) return KEYS[0];
+  for (let i = 1; i < KEYS.length; i++) if (u <= KEYS[i][0]) {
+    const A = KEYS[i - 1], B = KEYS[i];
+    const t = (u - A[0]) / (B[0] - A[0]), e = 0.5 - 0.5 * Math.cos(t * Math.PI);
+    return A.map((v, k) => v + (B[k] - v) * e) as typeof A;
+  }
+  return KEYS[KEYS.length - 1];
 }
 
 export function poseFor(a: Agent, time: number, walkPhase: number): Pose {
-  const p: Pose = { hip: 0, legL: 0, legR: 0, twist: 0, bend: 0, armLX: 0, armRX: 0, armZ: 0, armIn: 0, headX: 0, club: false, bag: a.kind === 'golfer', sitting: false };
+  const p: Pose = { hip: 0, legL: 0, legR: 0, twist: 0, bend: 0, armLX: 0, armRX: 0, armZ: 0, armIn: 0, headX: 0, club: false, bag: a.kind === 'golfer', sitting: false, pelvis: 0, shift: 0, cock: 0, headY: 0, heel: 0 };
   const t = time - a.animT;
   switch (a.anim) {
     case 'walk': {
       const s = Math.sin(walkPhase);
       p.legL = s * 0.5; p.legR = -s * 0.5; p.armLX = -s * 0.42; p.armRX = s * 0.42; p.hip = Math.abs(Math.cos(walkPhase)) * 0.03;
+      p.twist = s * 0.08; p.pelvis = -s * 0.1; p.bend = 0.04;
       break;
     }
-    case 'address': p.bend = 0.42; p.armLX = 0; p.armRX = 0; p.armIn = 0.28; p.club = true; p.bag = false; p.headX = 0.3; p.legL = p.legR = 0.08; break;
+    case 'address': {
+      // petits mouvements de préparation : waggle et regard vers la cible
+      const w = Math.sin(t * 2.2) * 0.12 * Math.max(0, Math.sin(t * 0.5));
+      p.bend = 0.42; p.armIn = 0.28; p.club = true; p.bag = false; p.headX = 0.3; p.legL = p.legR = 0.1;
+      p.armZ = w; p.cock = 0.15 + w; p.headY = Math.max(0, Math.sin(t * 0.45 + 1)) > 0.85 ? 0.9 : 0; p.headX = p.headY ? 0.1 : 0.3;
+      break;
+    }
     case 'drive': case 'iron': case 'chip': case 'bunker': case 'putt': {
       const sw = SWING[a.anim]!;
-      const ang = swingAngle(t, sw.dur, sw.amp);
-      p.bend = a.anim === 'putt' ? 0.55 : 0.42 - Math.max(0, ang) * 0.06;
-      p.armZ = ang; p.armIn = 0.28;
-      p.twist = Math.max(-1, Math.min(1, -ang / 2.7)) * sw.twist;
-      p.club = true; p.bag = false; p.headX = 0.3 - Math.max(0, ang - 1.2) * 0.25;
-      p.legL = p.legR = 0.08;
+      p.club = true; p.bag = false; p.armIn = 0.28; p.legL = p.legR = 0.1;
+      if (a.anim === 'putt') {
+        // pendule des épaules, corps immobile
+        const u = Math.min(1, t / sw.dur);
+        p.armZ = u < 0.45 ? -0.32 * Math.sin((u / 0.45) * Math.PI / 2) : u < 0.8 ? -0.32 * Math.cos(((u - 0.45) / 0.35) * Math.PI / 2) : 0.25 * Math.sin((Math.min(1, (u - 0.8) / 0.2) * Math.PI) / 2);
+        p.bend = 0.58; p.headX = 0.42; p.cock = 0;
+        break;
+      }
+      const u = t / sw.dur;
+      const k = interp(Math.min(1, u));
+      const hold = u > 1 ? Math.min(1, (u - 1) / 1.4) : 0; // finish tenu puis relâché
+      p.armZ = k[1] * sw.amp * (1 - hold * 0.55);
+      p.twist = k[2] * sw.body * (1 - hold * 0.3);
+      p.pelvis = k[3] * sw.body;
+      p.shift = k[4] * sw.body;
+      p.cock = k[5] * Math.min(1, sw.amp * 1.2);
+      p.bend = k[6] + (1 - sw.body) * 0.15;
+      // la tête reste sur la balle jusqu'après l'impact
+      p.headY = u < 0.84 ? -p.twist * 0.75 : -p.twist * 0.2;
+      p.headX = u < 0.84 ? 0.32 : 0.05;
+      p.heel = u > 0.8 ? Math.min(1, (u - 0.8) / 0.2) * sw.body : 0;
+      p.legR = 0.1 + p.heel * 0.12;
       break;
     }
     case 'sit': p.sitting = true; p.hip = -0.44; p.legL = p.legR = -1.45; p.armLX = p.armRX = -0.6; p.bag = false; break;
     case 'work': { const s = Math.sin(time * 2.4 + a.id); p.bend = 0.18 + s * 0.08; p.armLX = -0.5 + s * 0.3; p.armRX = -0.4 - s * 0.3; p.bag = false; break; }
     case 'ride': p.sitting = true; p.hip = -0.2; p.legL = p.legR = -1.3; p.armLX = p.armRX = -0.9; p.bag = false; break;
     case 'clap': { const s = Math.sin(time * 14); p.armLX = -1.2; p.armRX = -1.2; p.armIn = 0.45 + s * 0.15; p.bag = false; break; }
-    default: { const s = Math.sin(time * 0.7 + a.id) * 0.04; p.armLX = s; p.armRX = -s; p.headX = s; }
+    default: { const s = Math.sin(time * 0.7 + a.id) * 0.04; p.armLX = s; p.armRX = -s; p.headX = s; p.twist = Math.sin(time * 0.31 + a.id) * 0.06; }
   }
   if (a.kind !== 'golfer') p.bag = false;
   return p;
@@ -151,30 +187,45 @@ export class PeopleView {
       };
       const L = new THREE.Matrix4();
       // jambes
-      set('legL', L.compose(T.v.set(0.1, hipY, 0), T.q.setFromEuler(T.e.set(-pose.legL, 0, 0.03)), T.s.set(1, 1, 1)));
-      set('legR', L.compose(T.v.set(-0.1, hipY, 0), T.q.setFromEuler(T.e.set(-pose.legR, 0, -0.03)), T.s.set(1, 1, 1)));
+      // transfert du poids : le bassin glisse vers la cible (+x local), les pieds restent au sol
+      const sx = pose.shift, legTilt = Math.atan2(sx, 0.9);
+      const pc = Math.cos(pose.pelvis * 0.5), ps = Math.sin(pose.pelvis * 0.5);
+      set('legL', L.compose(T.v.set(sx + 0.1 * pc, hipY, -0.1 * ps), T.q.setFromEuler(T.e.set(-pose.legL, pose.pelvis * 0.25, 0.03 + legTilt)), T.s.set(1, 1, 1)));
+      set('legR', L.compose(T.v.set(sx - 0.1 * pc, hipY, 0.1 * ps), T.q.setFromEuler(T.e.set(-pose.legR, pose.pelvis * 0.25, -0.03 + legTilt + pose.heel * 0.12)), T.s.set(1, 1, 1)));
       // torse : torsion puis flexion
-      const torso = new THREE.Matrix4().compose(T.v.set(0, hipY, 0), T.q.setFromEuler(T.e.set(pose.bend, pose.twist, 0, 'YXZ')), T.s.set(1, 1, 1));
+      const torso = new THREE.Matrix4().compose(T.v.set(pose.shift, hipY, 0), T.q.setFromEuler(T.e.set(pose.bend, pose.twist + pose.pelvis * 0.35, -pose.shift * 0.6, 'XYZ')), T.s.set(1, 1, 1));
       set('torso', torso);
-      const head = new THREE.Matrix4().multiplyMatrices(torso, new THREE.Matrix4().compose(T.v.set(0, 0.6, 0.01), T.q.setFromEuler(T.e.set(pose.headX, 0, 0)), T.s.set(1, 1, 1)));
+      const head = new THREE.Matrix4().multiplyMatrices(torso, new THREE.Matrix4().compose(T.v.set(0, 0.6, 0.01), T.q.setFromEuler(T.e.set(pose.headX, pose.headY, 0, 'YXZ')), T.s.set(1, 1, 1)));
       set('head', head);
       set('cap', head, cap !== 'none');
       set('hair', head, cap === 'none');
-      // bras : balancier en marche, plan de swing pour les coups
-      const swingArm = (side: 1 | -1) => {
-        const sh = new THREE.Matrix4().compose(T.v.set(0.2 * side, 0.52, 0), new THREE.Quaternion(), T.s.set(1, 1, 1));
-        let r: THREE.Matrix4;
-        if (pose.club) {
-          // les deux mains se rejoignent devant le corps ; rotation dans le plan de swing
-          r = new THREE.Matrix4().makeRotationZ(pose.armZ).multiply(new THREE.Matrix4().makeRotationX(-0.55)).multiply(new THREE.Matrix4().makeRotationZ(-pose.armIn * side));
-        } else r = new THREE.Matrix4().makeRotationX(-(side > 0 ? pose.armLX : pose.armRX)).multiply(new THREE.Matrix4().makeRotationZ(0.08 * side + pose.armIn * -side));
-        return new THREE.Matrix4().multiplyMatrices(torso, sh).multiply(r);
+      // bras : balancier en marche ; pour les coups, les mains décrivent un plan de swing incliné contenant la ligne de jeu
+      const shoulder = (side: number) => new THREE.Vector3(0.2 * side, 0.52, 0).applyMatrix4(torso);
+      const DOWN = new THREE.Vector3(0, -1, 0);
+      const armTo = (from: THREE.Vector3, to: THREE.Vector3) => {
+        const d = to.clone().sub(from), len = d.length();
+        return new THREE.Matrix4().compose(from, new THREE.Quaternion().setFromUnitVectors(DOWN, d.normalize()), new THREE.Vector3(1, len / 0.62, 1));
       };
-      const aL = swingArm(1), aR = swingArm(-1);
-      set('armL', aL); set('armR', aR);
-      // club tenu au bout des bras
-      const club = new THREE.Matrix4().multiplyMatrices(aL, new THREE.Matrix4().compose(T.v.set(-0.06, -0.6, 0.02), T.q.setFromEuler(T.e.set(0.35, 0, -0.25)), T.s.set(1, a.anim === 'putt' || (a.anim === 'address' && false) ? 0.85 : 1, 1)));
-      set('club', club, pose.club);
+      if (pose.club) {
+        const putt = a.anim === 'putt';
+        const d0 = new THREE.Vector3(0, -1, putt ? 0.3 : 0.6).normalize();          // bras à l'adresse : vers la balle
+        const nrm = new THREE.Vector3(1, 0, 0).cross(d0).normalize();                   // normale du plan de swing
+        const dirAt = (th: number) => d0.clone().multiplyScalar(Math.cos(th)).add(nrm.clone().cross(d0).multiplyScalar(Math.sin(th)));
+        const th = -pose.armZ;                                                           // + = backswing (vers l'arrière)
+        const mid = new THREE.Vector3(pose.shift * 0.5, hipY + 0.5 - pose.bend * 0.18, 0.05 + pose.bend * 0.3);
+        const hands = mid.clone().add(dirAt(th).multiplyScalar(0.6));
+        set('armL', armTo(shoulder(1), hands)); set('armR', armTo(shoulder(-1), hands));
+        const cd = dirAt(th + pose.cock * 1.5);
+        set('club', new THREE.Matrix4().compose(hands, new THREE.Quaternion().setFromUnitVectors(DOWN, cd), new THREE.Vector3(1, putt ? 0.8 : 0.92, 1)), true);
+      } else {
+        const swingArm = (side: 1 | -1) => {
+          const sh = new THREE.Matrix4().compose(T.v.set(0.2 * side, 0.52, 0), new THREE.Quaternion(), T.s.set(1, 1, 1));
+          const r = new THREE.Matrix4().makeRotationX(-(side > 0 ? pose.armLX : pose.armRX)).multiply(new THREE.Matrix4().makeRotationZ(0.08 * side + pose.armIn * -side));
+          return new THREE.Matrix4().multiplyMatrices(torso, sh).multiply(r);
+        };
+        set('armL', swingArm(1)); set('armR', swingArm(-1));
+        set('club', torso, false);
+      }
       // sac porté à l'épaule
       set('bag', new THREE.Matrix4().compose(T.v.set(0.05, 0.68, -0.2), T.q.setFromEuler(T.e.set(-0.35, 0, 0.25)), T.s.set(1, 1, 1)), pose.bag);
       n++;

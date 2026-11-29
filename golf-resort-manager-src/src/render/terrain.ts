@@ -23,6 +23,8 @@ export class TerrainView {
   private revS = -1;
   private revW = -1;
   uniforms = { uTime: { value: 0 } };
+  surfTex: THREE.DataTexture;
+  terrainU: Record<string, THREE.IUniform>;
 
   constructor(private s: GameState, quality: 'eco' | 'balanced' | 'ultra') {
     this.step = quality === 'eco' ? 2 : 1;
@@ -37,26 +39,70 @@ export class TerrainView {
     this.tex.anisotropy = quality === 'eco' ? 1 : 8;
     this.tex.needsUpdate = true;
     this.material = new THREE.MeshLambertMaterial({ map: this.tex });
+    this.surfTex = new THREE.DataTexture(s.world.surf as Uint8Array<ArrayBuffer>, 768, 768, THREE.RedFormat, THREE.UnsignedByteType);
+    this.surfTex.magFilter = THREE.NearestFilter; this.surfTex.minFilter = THREE.NearestFilter; this.surfTex.generateMipmaps = false; this.surfTex.needsUpdate = true;
+    const P = envById(s.envId).palette;
+    this.terrainU = { surfTex: { value: this.surfTex }, uSand: { value: new THREE.Color(P.sand) }, uPath: { value: new THREE.Color('#CDBE9E') }, uRoad: { value: new THREE.Color('#5E6166') }, uSnow: { value: 0 }, uFair: { value: new THREE.Color('#68BA4A') }, uGreenCol: { value: new THREE.Color('#5CCC5C') }, uDead: { value: new THREE.Color('#A8A05C') } };
     this.material.onBeforeCompile = (sh) => {
+      Object.assign(sh.uniforms, this.terrainU);
       sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nvarying vec3 vWp;').replace('#include <worldpos_vertex>', '#include <worldpos_vertex>\nvWp = (modelMatrix * vec4(transformed, 1.0)).xyz;');
       sh.fragmentShader = sh.fragmentShader
         .replace('#include <common>', `#include <common>
 varying vec3 vWp;
+uniform sampler2D surfTex; uniform vec3 uFair; uniform vec3 uGreenCol; uniform vec3 uDead; uniform vec3 uSand; uniform vec3 uPath; uniform vec3 uRoad; uniform float uSnow;
+float sid(vec2 cell){ return floor(texture2D(surfTex, (clamp(cell, 0.0, 767.0) + 0.5) / 768.0).r * 255.0 + 0.5); }
+float isC(float v, float p, float q, float r){ return (abs(v - p) < 0.1 || abs(v - q) < 0.1 || abs(v - r) < 0.1) ? 1.0 : 0.0; }
+float cov(float a, float b, float d, float e, vec2 f, float p, float q, float r){ return mix(mix(isC(a,p,q,r), isC(b,p,q,r), f.x), mix(isC(d,p,q,r), isC(e,p,q,r), f.x), f.y); }
+float edge(float v, float t){ float w = max(fwidth(v) * 0.75, 0.01); return smoothstep(t - w, t + w, v); }
 float h21(vec2 p){ p = fract(p * vec2(123.34, 456.21)); p += dot(p, p + 45.32); return fract(p.x * p.y); }
 float vn(vec2 p){ vec2 i = floor(p), f = fract(p); f = f*f*(3.0-2.0*f); return mix(mix(h21(i), h21(i+vec2(1,0)), f.x), mix(h21(i+vec2(0,1)), h21(i+vec2(1,1)), f.x), f.y); }`)
         .replace('#include <map_fragment>', `#include <map_fragment>
 {
-  float st = texture2D(map, vMapUv).a;
-  // tontes en bandes : larges sur les fairways, fines et croisées sur les greens
-  float fw = step(0.3, st) * (1.0 - step(0.9, st));
-  float gr = step(0.9, st);
+  // ---- contours nets à partir de la grille des surfaces (cases de 2 m)
+  vec2 c = vWp.xz / 2.0 - 0.5;
+  vec2 i0 = floor(c); vec2 f = c - i0;
+  float a = sid(i0), b = sid(i0 + vec2(1.0, 0.0)), d = sid(i0 + vec2(0.0, 1.0)), e = sid(i0 + vec2(1.0, 1.0));
+  float pxm = max(fwidth(vWp.x), fwidth(vWp.z));                 // mètres par pixel
+  float near = 1.0 - smoothstep(0.08, 0.6, pxm);                  // détail visible de près seulement
+  float wob = (vn(vWp.xz * 0.9) - 0.5) * 0.34 + (vn(vWp.xz * 3.1) - 0.5) * 0.12;
+  float sandC = cov(a, b, d, e, f, 5.0, 14.0, -1.0);
+  float pathC = cov(a, b, d, e, f, 7.0, -1.0, -1.0);
+  float roadC = cov(a, b, d, e, f, 8.0, 13.0, -1.0);
+  float greenC = cov(a, b, d, e, f, 3.0, -1.0, -1.0);
+  float fairC = cov(a, b, d, e, f, 2.0, 15.0, 4.0) + cov(a, b, d, e, f, 16.0, -1.0, -1.0);
+  float mSand = edge(sandC, 0.5 + wob);
+  float mPath = edge(pathC, 0.5 + wob * 0.6);
+  float mRoad = edge(roadC, 0.5 + wob * 0.15);
+  float mGreen = edge(greenC, 0.5 + wob * 0.5);
+  float mFair = edge(fairC, 0.5 + wob * 0.7);
+  float health = texture2D(map, vMapUv).a;
+  // gazon tondu : couleur nette selon la santé du trou (jaunit quand l'entretien manque)
+  float fringe = edge(cov(a, b, d, e, f, 16.0, -1.0, -1.0), 0.5 + wob * 0.5) * (1.0 - mGreen);
+  vec3 turf = mix(uFair, uGreenCol, mGreen) * (1.0 - fringe * 0.05);
+  turf = mix(uDead, turf, smoothstep(0.12, 0.72, health));
+  float isTurf = max(mFair, mGreen) * step(0.02, health);
+  diffuseColor.rgb = mix(diffuseColor.rgb, turf * (0.97 + vn(vWp.xz * 0.11) * 0.06), isTurf);
   float band = step(0.5, fract((vWp.x * 0.7 + vWp.z * 0.7) / 9.0));
   float band2 = step(0.5, fract((vWp.x * 0.7 - vWp.z * 0.7) / 3.2)) * step(0.5, fract((vWp.x * 0.7 + vWp.z * 0.7) / 3.2));
-  float k = 1.0 + (band - 0.5) * 0.13 * fw * (st / 0.5) + (band2 - 0.25) * 0.09 * gr;
-  // détail du gazon au zoom rapproché
-  float d = vn(vWp.xz * 1.7) * 0.6 + vn(vWp.xz * 5.3) * 0.4;
-  k *= 0.95 + d * 0.1;
+  float k = 1.0 + (band - 0.5) * 0.14 * mFair * (1.0 - mGreen) * (1.0 - fringe) * health + (band2 - 0.25) * 0.1 * mGreen * health;
+  k *= 1.0 - (1.0 - mFair) * (1.0 - mGreen) * 0.025;
+  float blades = vn(vec2(vWp.x * 7.0 + vWp.z * 2.0, vWp.z * 7.0 - vWp.x * 2.0)) * 0.55 + vn(vWp.xz * 19.0) * 0.45;
+  float d0 = vn(vWp.xz * 1.7) * 0.6 + vn(vWp.xz * 5.3) * 0.4;
+  k *= 0.95 + d0 * 0.1 + (blades - 0.5) * 0.16 * near * (1.0 - mGreen * 0.6);
   diffuseColor.rgb *= k;
+  // lèvre d'herbe plus sombre autour des bunkers
+  diffuseColor.rgb *= 1.0 - 0.16 * smoothstep(0.18, 0.5 + wob, sandC) * (1.0 - mSand);
+  // ---- matières dures
+  float grain = h21(floor(vWp.xz * 14.0)) - 0.5;
+  vec3 sand = uSand * (1.0 + grain * 0.12 * near + sin((vWp.x + vWp.z) * 5.0 + vn(vWp.xz * 2.0) * 3.0) * 0.035 * near + (d0 - 0.5) * 0.08);
+  float pebble = h21(floor(vWp.xz * 7.0)) - 0.5;
+  vec3 path = uPath * (1.0 + pebble * 0.28 * near + (d0 - 0.5) * 0.12);
+  vec3 road = uRoad * (1.0 + grain * 0.1 * near + (d0 - 0.5) * 0.06);
+  diffuseColor.rgb = mix(diffuseColor.rgb, sand, mSand);
+  diffuseColor.rgb = mix(diffuseColor.rgb, path, mPath);
+  diffuseColor.rgb = mix(diffuseColor.rgb, road, mRoad);
+  // neige : la texture d'ensemble garde la main
+  diffuseColor.rgb = mix(diffuseColor.rgb, texture2D(map, vMapUv).rgb, uSnow * smoothstep(0.75, 0.95, dot(texture2D(map, vMapUv).rgb, vec3(0.333))));
 }`);
     };
     this.waterMat = makeWaterMaterial(s, this.uniforms);
@@ -75,6 +121,9 @@ float vn(vec2 p){ vec2 i = floor(p), f = fract(p); f = f*f*(3.0-2.0*f); return m
   refreshTexture() {
     buildTerrainTexture(this.s, this.texSize, this.texData);
     this.tex.needsUpdate = true;
+    if (this.surfTex.image.data !== this.s.world.surf) this.surfTex.image.data = this.s.world.surf as Uint8Array<ArrayBuffer>;
+    this.surfTex.needsUpdate = true;
+    this.terrainU.uSnow.value = this.s.snowCover;
   }
 
   private buildChunks() {

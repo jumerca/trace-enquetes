@@ -111,7 +111,7 @@ function playUpdate(s: GameState, f: Flight, members: Agent[], dt: number, r: Rn
       sh.shot = shot;
       m.anim = shot.kind === 'putt' ? 'putt' : shot.kind === 'drive' || shot.kind === 'fairway' ? 'drive' : shot.kind === 'chip' || shot.kind === 'approach' ? 'chip' : shot.kind === 'bunker' ? 'bunker' : 'iron';
       m.animT = t;
-      sh.swingEnd = t + (shot.kind === 'putt' ? 1.0 : 1.5);
+      sh.swingEnd = t + (shot.kind === 'putt' ? 1.0 : 1.5); // impact : 0,8 × durée de l'animation
     } else if (sh.phase === 'swing' && t >= sh.swingEnd) {
       sh.phase = 'flight'; sh.start = t;
     } else if (sh.phase === 'flight' && sh.shot && t >= sh.start + sh.shot.duration + 0.6) {
