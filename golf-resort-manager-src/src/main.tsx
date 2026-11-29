@@ -13,7 +13,3 @@ createRoot(document.getElementById('root')!).render(<App />);
 initUpdates();
 // retire l'écran de chargement HTML dès que l'application est montée
 requestAnimationFrame(() => { const b = document.getElementById('boot'); if (b) { b.style.opacity = '0'; setTimeout(() => b.remove(), 600); } });
-// badge de l'hébergeur (iframe en bas d'écran) : l'interface se décale pour ne pas être masquée
-const badge = () => document.body.classList.toggle('has-badge', !!document.getElementById('nl-badge-frame'));
-new MutationObserver(badge).observe(document.body, { childList: true });
-badge();

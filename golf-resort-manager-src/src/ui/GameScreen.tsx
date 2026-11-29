@@ -26,16 +26,19 @@ export interface Ctx {
   open: (p: PanelId | null) => void; prefs: Prefs; setPrefs: (p: Prefs) => void; quit: () => void; save: () => Promise<void>; follow: (agentId: number, mode?: string) => void;
 }
 
-const SPEEDS = [0, 1, 2, 4, 8, 30];
-const SPEED_LABEL = ['Pause', '×1 réaliste (temps réel)', '×2', '×4', '×8', '×30 rapide'];
+// secondes de jeu par seconde réelle : ×8 = un mois en 10 minutes (≈ 20 s par journée), temps réel pour regarder un coup
+const DAY_ACTIVE = 15.75 * 3600;
+const SPEEDS = [0, 1, DAY_ACTIVE / 160, DAY_ACTIVE / 80, DAY_ACTIVE / 40, DAY_ACTIVE / 20];
+const SPEED_LABEL = ['Pause', 'Temps réel (pour regarder un coup)', '×1 : un mois en 80 min', '×2 : un mois en 40 min', '×4 : un mois en 20 min', '×8 : un mois en 10 min'];
+const SPEED_TEXT = ['', '', '×1', '×2', '×4', '×8'];
 
 export function GameScreen({ state, onQuit }: { state: GameState; onQuit: () => void }) {
   const cv = useRef<HTMLCanvasElement>(null);
   const eng = useRef<Engine | null>(null);
   const sRef = useRef(state);
   const [, setTick] = useState(0);
-  const [speed, setSpeed] = useState(4);
-  const speedRef = useRef(4);
+  const [speed, setSpeed] = useState(2);
+  const speedRef = useRef(2);
   const [panel, setPanel] = useState<PanelId | null>(null);
   const [tool, setToolS] = useState<Tool | null>(null);
   const toolRef = useRef<Tool | null>(null);
@@ -91,8 +94,8 @@ export function GameScreen({ state, onQuit }: { state: GameState; onQuit: () => 
       const st = sRef.current;
       const mul = SPEEDS[speedRef.current];
       let sim = dt * mul;
-      const maxStep = mul >= 30 ? 2 : 1;
-      while (!simBusy.current && sim > 1e-6 && performance.now() - t0 < 14 && !st.gameOver) { const d = Math.min(sim, maxStep); step(st, d); sim -= d; }
+      const maxStep = mul >= 300 ? 3 : mul >= 30 ? 2 : 1;
+      while (!simBusy.current && sim > 1e-6 && performance.now() - t0 < 22 && !st.gameOver) { const d = Math.min(sim, maxStep); step(st, d); sim -= d; }
       e.frame();
       // sons des coups proches de la caméra
       const cam = e.rig.target;
@@ -159,7 +162,8 @@ export function GameScreen({ state, onQuit }: { state: GameState; onQuit: () => 
     const k = (ev: KeyboardEvent) => {
       if ((ev.target as HTMLElement)?.tagName === 'INPUT') return;
       if (ev.code === 'Space') { ev.preventDefault(); setSpeedI(speedRef.current === 0 ? 2 : 0); }
-      else if (ev.code === 'Digit1') setSpeedI(1); else if (ev.code === 'Digit2') setSpeedI(2); else if (ev.code === 'Digit3') setSpeedI(3); else if (ev.code === 'Digit4') setSpeedI(4); else if (ev.code === 'Digit5') setSpeedI(5);
+      else if (ev.code === 'Digit0') setSpeedI(1);
+      else if (ev.code === 'Digit1') setSpeedI(2); else if (ev.code === 'Digit2') setSpeedI(3); else if (ev.code === 'Digit3') setSpeedI(4); else if (ev.code === 'Digit4') setSpeedI(5);
       else if (ev.code === 'Escape') { if (toolRef.current) setTool(null); else if (panel) setPanel(null); else select(null); }
     };
     window.addEventListener('keydown', k);
@@ -205,7 +209,7 @@ export function GameScreen({ state, onQuit }: { state: GameState; onQuit: () => 
         <div className="speed" role="group" aria-label="Vitesse de simulation">
           {SPEEDS.map((_, i) => (
             <button key={i} className={speed === i ? 'on' : ''} title={SPEED_LABEL[i]} onClick={() => { audio.unlock(); setSpeedI(i); }}>
-              {i === 0 ? <Icon n="pause" s={16} /> : i === 5 ? <Icon n="ff" s={15} /> : `×${SPEEDS[i]}`}
+              {i === 0 ? <Icon n="pause" s={16} /> : i === 1 ? <Icon n="play" s={14} /> : SPEED_TEXT[i]}
             </button>
           ))}
           <button title="Passer au lendemain (simulation instantanée)" onClick={() => skipDays(1)}><Icon n="skip" s={15} /></button>
