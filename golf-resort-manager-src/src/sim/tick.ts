@@ -75,7 +75,8 @@ export function dayClose(s: GameState) {
     const r = new Rng(s.rngState ^ 0x99);
     for (const g of s.golfers) if (g.member && (g.satisfaction < 45 && r.chance(0.25) || s.prices.membership > g.budget * 34 && r.chance(0.15))) { g.member = false; msg(s, 'bad', `${g.first} ${g.last} ne renouvelle pas son abonnement.`); }
     // nouveaux adhérents attirés par la réputation
-    const joins = Math.max(0, Math.round((s.satisfaction - 58) / 8 + s.reputation / 220 - s.prices.membership / 900 + r.gauss()));
+    const room = Math.max(0, courseHoles(s).length * 14 - s.golfers.filter((g) => g.member).length);
+    const joins = Math.min(room, Math.max(0, Math.round((s.satisfaction - 58) / 8 + s.reputation / 220 - s.prices.membership / 900 + r.gauss())));
     let n = 0;
     for (const g of s.golfers) { if (n >= joins) break; if (!g.member && g.satisfaction > 66 && g.history.visits >= 2) { g.member = true; g.memberSince = s.time.day; g.habits.perWeek = Math.max(0.9, g.habits.perWeek); n++; } }
     if (n) msg(s, 'good', `${n} nouvel${n > 1 ? 'les' : 'le'} adhésion${n > 1 ? 's' : ''} ce mois-ci.`);

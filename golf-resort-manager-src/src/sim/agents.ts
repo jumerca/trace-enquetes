@@ -410,7 +410,7 @@ export function finalizeVisit(s: GameState, a: Agent) {
   s.today.satSum += sat; s.today.satN++;
   s.today.waitSum += waitMin; s.today.waitN++;
   // adhésion d'un client conquis
-  if (!g.member && sat > 76 && s.prices.membership < g.budget * 26 && (s.rngState % 100) < 6) {
+  if (!g.member && sat > 76 && s.prices.membership < g.budget * 26 && (s.rngState % 100) < 2 && s.golfers.filter((x) => x.member).length < s.holes.length * 14) {
     g.member = true; g.memberSince = s.time.day; g.habits.perWeek = Math.max(g.habits.perWeek, 0.9);
     msg(s, 'good', `${fullName(g)} est devenu membre du club.`);
   }

@@ -86,7 +86,7 @@ export function expectedVisitors(s: GameState, w: Weather) {
   const sales = s.staff.filter((x) => x.role === 'sales').reduce((a, x) => a + 0.04 + x.skill / 1500, 0);
   const condF = 0.65 + avgCondition(s) / 230;
   const satF = 0.75 + s.satisfaction / 200;
-  return 38 * env.economy.demand * seasonF * WEATHER_DEMAND[w.kind] * priceF * repF * weekendF * (mk + sales) * condF * satF;
+  return 31 * env.economy.demand * seasonF * WEATHER_DEMAND[w.kind] * priceF * repF * weekendF * (mk + sales) * condF * satF;
 }
 
 /** créneaux de départ disponibles (toutes les 8 minutes du premier départ à 3 h avant le coucher du soleil) */
