@@ -116,15 +116,20 @@ function carveRiver(w: World, rng: Rng, seed: number) {
     const x = x0 + Math.sin(z / 190 + seed) * 70 + (fbm(z / 300, 1.7, seed + 11, 3) - 0.5) * 220;
     pts.push([x, z]);
   }
+  // la rivière coule du point haut vers le point bas ; son niveau ne remonte jamais
+  const ground = pts.map(([x, z]) => heightAt(w, clamp(x, 0, WORLD - 1), clamp(z, 0, WORLD - 1)));
+  if (ground[ground.length - 1] > ground[0]) { pts.reverse(); ground.reverse(); }
+  const levels: number[] = [];
   let level = Infinity;
+  for (const g of ground) { level = Math.min(level, g - 1.1); levels.push(level); }
   const H = w.heights;
   for (let p = 0; p < pts.length; p++) {
     const [x, z] = pts[p];
     const hw = 6 + 3 * fbm(z / 120, 0.3, seed + 2, 2);
-    const ground = heightAt(w, clamp(x, 0, WORLD - 1), clamp(z, 0, WORLD - 1));
-    level = Math.min(level, ground - 1.1);
-    const lv = level;
-    const R = hw + 14;
+    const lv = levels[p];
+    // vallée en pente douce : plus la rivière est encaissée (relief d'origine), plus la pente s'étale
+    const depth = Math.max(0, ground[p] - lv);
+    const R = Math.min(170, hw + 8 + depth / 0.16);
     const i0 = Math.max(0, Math.floor((x - R) / CELL)), i1 = Math.min(N, Math.ceil((x + R) / CELL));
     const j0 = Math.max(0, Math.floor((z - R) / CELL)), j1 = Math.min(N, Math.ceil((z + R) / CELL));
     for (let j = j0; j <= j1; j++) for (let i = i0; i <= i1; i++) {
@@ -132,7 +137,7 @@ function carveRiver(w: World, rng: Rng, seed: number) {
       if (d > R) continue;
       const k = hIdx(i, j);
       const bed = lv - 1.4 * (1 - Math.min(1, d / hw));
-      const bank = lv + 0.4 + (d - hw) * 0.25;
+      const bank = lv + 0.4 + (d - hw) * 0.16;
       const target = d < hw ? bed : bank;
       if (H[k] > target) H[k] = target;
     }
@@ -141,6 +146,13 @@ function carveRiver(w: World, rng: Rng, seed: number) {
       if (d < hw && cellH(w, i, j) < lv) { const k = j * N + i; w.water[k] = w.water[k] === NO_WATER ? lv : Math.min(w.water[k], lv); }
     }
   }
+  // lissage des berges (contours de rive sans escalier)
+  for (let p = 0; p < pts.length; p += 2) {
+    const [x, z] = pts[p];
+    if (x < -20 || z < -20 || x > WORLD + 20 || z > WORLD + 20) continue;
+    for (let it = 0; it < 2; it++) smoothKeepBed(w, x, z, 26);
+  }
+
 }
 
 function carveLake(w: World, rng: Rng, k: number, total: number) {
@@ -249,5 +261,22 @@ function plantForests(w: World, env: Environment, seed: number, road: RoadInfo) 
     for (let b = -1; b <= 1; b++) for (let a = -1; a <= 1; a++) { const ii = ci + a, jj = cj + b; if (ii >= 0 && jj >= 0 && ii < N && jj < N && w.trees[jj * N + ii]) c++; }
     const k = j * SN + i;
     if (c >= 4 && (w.surf[k] === Surf.Meadow || w.surf[k] === Surf.Flowers)) w.surf[k] = Surf.Forest;
+  }
+}
+
+/** adoucit le relief autour d'un point sans remonter le fond sous le niveau de l'eau */
+function smoothKeepBed(w: World, x: number, z: number, r: number) {
+  const H = w.heights;
+  const i0 = Math.max(1, Math.floor((x - r) / CELL)), i1 = Math.min(N - 1, Math.ceil((x + r) / CELL));
+  const j0 = Math.max(1, Math.floor((z - r) / CELL)), j1 = Math.min(N - 1, Math.ceil((z + r) / CELL));
+  for (let j = j0; j <= j1; j++) for (let i = i0; i <= i1; i++) {
+    let sum = 0;
+    for (let b = -1; b <= 1; b++) for (let a = -1; a <= 1; a++) sum += H[hIdx(i + a, j + b)];
+    const k = hIdx(i, j), avg = sum / 9;
+    // les berges peuvent s'adoucir, mais le terrain sec ne descend pas sous l'eau voisine
+    const ci = Math.min(N - 1, i), cj = Math.min(N - 1, j);
+    const lv = w.water[cj * N + ci];
+    if (lv !== NO_WATER) { if (avg < H[k]) H[k] = avg; }
+    else H[k] = H[k] * 0.4 + avg * 0.6;
   }
 }

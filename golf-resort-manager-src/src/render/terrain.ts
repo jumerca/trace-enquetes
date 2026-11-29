@@ -2,8 +2,9 @@
 // et tontes rayées, eau animée (rivière, étangs, mer) et sol lointain jusqu'à l'horizon.
 import * as THREE from 'three';
 import type { GameState } from '../sim/state';
-import { N, CELL, WORLD, NO_WATER, hIdx } from '../sim/world';
+import { N, CELL, WORLD, NO_WATER, hIdx, SN } from '../sim/world';
 import { buildTerrainTexture } from './terrainTex';
+import { buildMasks, Masks } from './masks';
 import { envById } from '../data/environments';
 
 const CHUNK = 64;
@@ -23,7 +24,9 @@ export class TerrainView {
   private revS = -1;
   private revW = -1;
   uniforms = { uTime: { value: 0 } };
-  surfTex: THREE.DataTexture;
+  maskA: THREE.DataTexture;
+  maskB: THREE.DataTexture;
+  masks: Masks;
   terrainU: Record<string, THREE.IUniform>;
 
   constructor(private s: GameState, quality: 'eco' | 'balanced' | 'ultra') {
@@ -39,67 +42,76 @@ export class TerrainView {
     this.tex.anisotropy = quality === 'eco' ? 1 : 8;
     this.tex.needsUpdate = true;
     this.material = new THREE.MeshLambertMaterial({ map: this.tex });
-    this.surfTex = new THREE.DataTexture(s.world.surf as Uint8Array<ArrayBuffer>, 768, 768, THREE.RedFormat, THREE.UnsignedByteType);
-    this.surfTex.magFilter = THREE.NearestFilter; this.surfTex.minFilter = THREE.NearestFilter; this.surfTex.generateMipmaps = false; this.surfTex.needsUpdate = true;
+    const mk = buildMasks(s);
+    const mtex = (d: Uint8Array) => { const t = new THREE.DataTexture(d as Uint8Array<ArrayBuffer>, SN, SN, THREE.RGBAFormat); t.magFilter = THREE.LinearFilter; t.minFilter = THREE.LinearFilter; t.generateMipmaps = false; t.needsUpdate = true; return t; };
+    this.maskA = mtex(mk.a); this.maskB = mtex(mk.b); this.masks = mk;
     const P = envById(s.envId).palette;
-    this.terrainU = { surfTex: { value: this.surfTex }, uSand: { value: new THREE.Color(P.sand) }, uPath: { value: new THREE.Color('#CDBE9E') }, uRoad: { value: new THREE.Color('#5E6166') }, uSnow: { value: 0 }, uFair: { value: new THREE.Color('#68BA4A') }, uGreenCol: { value: new THREE.Color('#5CCC5C') }, uDead: { value: new THREE.Color('#A8A05C') } };
+    this.terrainU = {
+      mA: { value: this.maskA }, mB: { value: this.maskB }, uSand: { value: new THREE.Color(P.sand).lerp(new THREE.Color('#F4EEDC'), 0.35) }, uPath: { value: new THREE.Color('#BDB3A0') }, uRoad: { value: new THREE.Color('#5E6166') },
+      uSnow: { value: 0 }, uFair: { value: new THREE.Color('#6DBA4B') }, uGreenCol: { value: new THREE.Color('#63CC5B') }, uTee: { value: new THREE.Color('#72C252') }, uDead: { value: new THREE.Color('#A8A05C') },
+    };
     this.material.onBeforeCompile = (sh) => {
       Object.assign(sh.uniforms, this.terrainU);
       sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nvarying vec3 vWp;').replace('#include <worldpos_vertex>', '#include <worldpos_vertex>\nvWp = (modelMatrix * vec4(transformed, 1.0)).xyz;');
       sh.fragmentShader = sh.fragmentShader
         .replace('#include <common>', `#include <common>
 varying vec3 vWp;
-uniform sampler2D surfTex; uniform vec3 uFair; uniform vec3 uGreenCol; uniform vec3 uDead; uniform vec3 uSand; uniform vec3 uPath; uniform vec3 uRoad; uniform float uSnow;
-float sid(vec2 cell){ return floor(texture2D(surfTex, (clamp(cell, 0.0, 767.0) + 0.5) / 768.0).r * 255.0 + 0.5); }
-float isC(float v, float p, float q, float r){ return (abs(v - p) < 0.1 || abs(v - q) < 0.1 || abs(v - r) < 0.1) ? 1.0 : 0.0; }
-float cov(float a, float b, float d, float e, vec2 f, float p, float q, float r){ return mix(mix(isC(a,p,q,r), isC(b,p,q,r), f.x), mix(isC(d,p,q,r), isC(e,p,q,r), f.x), f.y); }
-float edge(float v, float t){ float w = max(fwidth(v) * 0.75, 0.01); return smoothstep(t - w, t + w, v); }
+uniform sampler2D mA; uniform sampler2D mB; uniform vec3 uFair; uniform vec3 uGreenCol; uniform vec3 uTee; uniform vec3 uDead; uniform vec3 uSand; uniform vec3 uPath; uniform vec3 uRoad; uniform float uSnow;
+float edge(float v, float t){ float w = max(fwidth(v) * 0.8, 0.004); return smoothstep(t - w, t + w, v); }
 float h21(vec2 p){ p = fract(p * vec2(123.34, 456.21)); p += dot(p, p + 45.32); return fract(p.x * p.y); }
 float vn(vec2 p){ vec2 i = floor(p), f = fract(p); f = f*f*(3.0-2.0*f); return mix(mix(h21(i), h21(i+vec2(1,0)), f.x), mix(h21(i+vec2(0,1)), h21(i+vec2(1,1)), f.x), f.y); }`)
         .replace('#include <map_fragment>', `#include <map_fragment>
 {
-  // ---- contours nets à partir de la grille des surfaces (cases de 2 m)
-  vec2 c = vWp.xz / 2.0 - 0.5;
-  vec2 i0 = floor(c); vec2 f = c - i0;
-  float a = sid(i0), b = sid(i0 + vec2(1.0, 0.0)), d = sid(i0 + vec2(0.0, 1.0)), e = sid(i0 + vec2(1.0, 1.0));
-  float pxm = max(fwidth(vWp.x), fwidth(vWp.z));                 // mètres par pixel
-  float near = 1.0 - smoothstep(0.08, 0.6, pxm);                  // détail visible de près seulement
-  float wob = (vn(vWp.xz * 0.9) - 0.5) * 0.34 + (vn(vWp.xz * 3.1) - 0.5) * 0.12;
-  float sandC = cov(a, b, d, e, f, 5.0, 14.0, -1.0);
-  float pathC = cov(a, b, d, e, f, 7.0, -1.0, -1.0);
-  float roadC = cov(a, b, d, e, f, 8.0, 13.0, -1.0);
-  float greenC = cov(a, b, d, e, f, 3.0, -1.0, -1.0);
-  float fairC = cov(a, b, d, e, f, 2.0, 15.0, 4.0) + cov(a, b, d, e, f, 16.0, -1.0, -1.0);
-  float mSand = edge(sandC, 0.5 + wob);
-  float mPath = edge(pathC, 0.5 + wob * 0.6);
-  float mRoad = edge(roadC, 0.5 + wob * 0.15);
-  float mGreen = edge(greenC, 0.5 + wob * 0.5);
-  float mFair = edge(fairC, 0.5 + wob * 0.7);
+  // ---- masques lissés : contours courbes et nets
+  vec2 uv = vWp.xz / ${WORLD.toFixed(1)};
+  vec4 A = texture2D(mA, uv), B = texture2D(mB, uv);
+  float dirA = texture2D(mB, (floor(uv * ${SN}.0) + 0.5) / ${SN}.0).a * 3.14159265;
+  vec2 ax = vec2(cos(dirA), sin(dirA)), px = vec2(-ax.y, ax.x);
+  float pxm = max(fwidth(vWp.x), fwidth(vWp.z));
+  float near = 1.0 - smoothstep(0.08, 0.6, pxm);
+  float wob = (vn(vWp.xz * 0.23) - 0.5) * 0.12 + (vn(vWp.xz * 0.9) - 0.5) * 0.05;
+  float mFair = edge(A.r, 0.5 + wob);
+  float firstCut = edge(A.r, 0.17 + wob * 0.6) * (1.0 - mFair);
+  float mGreen = edge(A.g, 0.5 + wob * 0.4);
+  float collar = edge(B.b, 0.56 + wob * 0.3) * (1.0 - mGreen);
+  float mTee = edge(B.r, 0.5);
+  float mSand = edge(A.b, 0.5 + wob * 0.8);
+  float mPath = edge(A.a, 0.36);
+  float mRoad = edge(B.g, 0.5);
   float health = texture2D(map, vMapUv).a;
-  // gazon tondu : couleur nette selon la santé du trou (jaunit quand l'entretien manque)
-  float fringe = edge(cov(a, b, d, e, f, 16.0, -1.0, -1.0), 0.5 + wob * 0.5) * (1.0 - mGreen);
-  vec3 turf = mix(uFair, uGreenCol, mGreen) * (1.0 - fringe * 0.05);
-  turf = mix(uDead, turf, smoothstep(0.12, 0.72, health));
-  float isTurf = max(mFair, mGreen) * step(0.02, health);
-  diffuseColor.rgb = mix(diffuseColor.rgb, turf * (0.97 + vn(vWp.xz * 0.11) * 0.06), isTurf);
-  float band = step(0.5, fract((vWp.x * 0.7 + vWp.z * 0.7) / 9.0));
-  float band2 = step(0.5, fract((vWp.x * 0.7 - vWp.z * 0.7) / 3.2)) * step(0.5, fract((vWp.x * 0.7 + vWp.z * 0.7) / 3.2));
-  float k = 1.0 + (band - 0.5) * 0.14 * mFair * (1.0 - mGreen) * (1.0 - fringe) * health + (band2 - 0.25) * 0.1 * mGreen * health;
-  k *= 1.0 - (1.0 - mFair) * (1.0 - mGreen) * 0.025;
+  float hk = smoothstep(0.12, 0.72, health);
+  // ---- gazons tondus : fairway, premier rough, avant-green, green, départ
+  vec3 rough = diffuseColor.rgb;
+  vec3 fair = mix(uDead, uFair, hk), green = mix(uDead, uGreenCol, hk), tee = mix(uDead, uTee, hk);
+  float cAx = dot(vWp.xz, ax), cPx = dot(vWp.xz, px);
+  float fband = step(0.5, fract(cPx / 7.5));                                            // bandes dans l'axe du trou
+  float gband = step(0.5, fract((cAx + cPx) / 5.5)) + step(0.5, fract((cAx - cPx) / 5.5)); // croisillon des greens
+  float tband = step(0.5, fract(cAx / 2.2));
+  vec3 col = rough;
+  col = mix(col, mix(rough, fair, 0.55) * 1.02, firstCut * step(0.02, health));
+  col = mix(col, fair * (1.0 + (fband - 0.5) * 0.12 * health), mFair * step(0.02, health) * (1.0 - mTee));
+  col = mix(col, tee * (1.0 + (tband - 0.5) * 0.08), mTee);
+  col = mix(col, mix(fair, green, 0.6) * 0.97, collar);
+  col = mix(col, green * (1.0 + (gband - 1.0) * 0.032 * health), mGreen);
+  diffuseColor.rgb = col;
+  // grain de l'herbe
   float blades = vn(vec2(vWp.x * 7.0 + vWp.z * 2.0, vWp.z * 7.0 - vWp.x * 2.0)) * 0.55 + vn(vWp.xz * 19.0) * 0.45;
   float d0 = vn(vWp.xz * 1.7) * 0.6 + vn(vWp.xz * 5.3) * 0.4;
-  k *= 0.95 + d0 * 0.1 + (blades - 0.5) * 0.16 * near * (1.0 - mGreen * 0.6);
-  diffuseColor.rgb *= k;
-  // lèvre d'herbe plus sombre autour des bunkers
-  diffuseColor.rgb *= 1.0 - 0.16 * smoothstep(0.18, 0.5 + wob, sandC) * (1.0 - mSand);
-  // ---- matières dures
+  float mowed = max(max(mFair, mGreen), max(mTee, collar));
+  diffuseColor.rgb *= 0.96 + d0 * 0.08 * (1.0 - mowed * 0.6) + (blades - 0.5) * 0.14 * near * (1.0 - mowed * 0.7);
+  // rebord des bunkers : herbe plus sombre juste autour, ombre portée dans le sable près du bord
+  diffuseColor.rgb *= 1.0 - 0.34 * smoothstep(0.12, 0.5 + wob * 0.8, A.b) * (1.0 - mSand);
+  float face = 1.0 - smoothstep(0.5, 0.9, A.b);
   float grain = h21(floor(vWp.xz * 14.0)) - 0.5;
-  vec3 sand = uSand * (1.0 + grain * 0.12 * near + sin((vWp.x + vWp.z) * 5.0 + vn(vWp.xz * 2.0) * 3.0) * 0.035 * near + (d0 - 0.5) * 0.08);
-  float pebble = h21(floor(vWp.xz * 7.0)) - 0.5;
-  vec3 path = uPath * (1.0 + pebble * 0.28 * near + (d0 - 0.5) * 0.12);
-  vec3 road = uRoad * (1.0 + grain * 0.1 * near + (d0 - 0.5) * 0.06);
+  float rake = sin(cPx * 9.0 + vn(vWp.xz * 0.8) * 4.0) * 0.5 + 0.5;
+  vec3 sand = uSand * (1.0 - face * 0.28) * (1.0 + grain * 0.08 * near + (rake - 0.5) * 0.06 * near + (d0 - 0.5) * 0.05);
   diffuseColor.rgb = mix(diffuseColor.rgb, sand, mSand);
+  // allées : bordure plus sombre, gravier au centre
+  float pebble = h21(floor(vWp.xz * 7.0)) - 0.5;
+  float pcore = smoothstep(0.36, 0.7, A.a);
+  vec3 path = uPath * (0.82 + pcore * 0.2) * (1.0 + pebble * 0.18 * near + (d0 - 0.5) * 0.08);
   diffuseColor.rgb = mix(diffuseColor.rgb, path, mPath);
+  vec3 road = uRoad * (1.0 + grain * 0.1 * near + (d0 - 0.5) * 0.06);
   diffuseColor.rgb = mix(diffuseColor.rgb, road, mRoad);
   // neige : la texture d'ensemble garde la main
   diffuseColor.rgb = mix(diffuseColor.rgb, texture2D(map, vMapUv).rgb, uSnow * smoothstep(0.75, 0.95, dot(texture2D(map, vMapUv).rgb, vec3(0.333))));
@@ -121,8 +133,8 @@ float vn(vec2 p){ vec2 i = floor(p), f = fract(p); f = f*f*(3.0-2.0*f); return m
   refreshTexture() {
     buildTerrainTexture(this.s, this.texSize, this.texData);
     this.tex.needsUpdate = true;
-    if (this.surfTex.image.data !== this.s.world.surf) this.surfTex.image.data = this.s.world.surf as Uint8Array<ArrayBuffer>;
-    this.surfTex.needsUpdate = true;
+    buildMasks(this.s, this.masks);
+    this.maskA.needsUpdate = true; this.maskB.needsUpdate = true;
     this.terrainU.uSnow.value = this.s.snowCover;
   }
 
@@ -162,18 +174,33 @@ float vn(vec2 p){ vec2 i = floor(p), f = fract(p); f = f*f*(3.0-2.0*f); return m
   private buildWater() {
     if (this.water) { this.group.remove(this.water); this.water.geometry.dispose(); }
     const w = this.s.world;
+    // plan d'eau continu, débordant sous les berges : la rive est la courbe où le relief recoupe l'eau
+    const D = 3, lvAt = new Float32Array((N + 1) * (N + 1)).fill(NaN);
+    const near = new Uint8Array(N * N);
+    for (let j = 0; j < N; j++) for (let i = 0; i < N; i++) if (w.water[j * N + i] !== NO_WATER) {
+      for (let b = -D; b <= D; b++) for (let a = -D; a <= D; a++) { const ii = i + a, jj = j + b; if (ii >= 0 && jj >= 0 && ii < N && jj < N) near[jj * N + ii] = 1; }
+    }
+    for (let j = 0; j <= N; j++) for (let i = 0; i <= N; i++) {
+      // niveau de l'eau la plus proche (recherche en anneaux)
+      for (let r = 0; r <= D + 1 && Number.isNaN(lvAt[j * (N + 1) + i]); r++) {
+        let best = -Infinity;
+        for (let b = -r; b <= r; b++) for (let a = -r; a <= r; a++) {
+          if (Math.max(Math.abs(a), Math.abs(b)) !== r) continue;
+          const ii = i + a - (a > 0 ? 1 : 0), jj = j + b - (b > 0 ? 1 : 0);
+          if (ii < 0 || jj < 0 || ii >= N || jj >= N) continue;
+          const l = w.water[jj * N + ii]; if (l !== NO_WATER && l > best) best = l;
+        }
+        if (best > -Infinity) lvAt[j * (N + 1) + i] = best;
+      }
+    }
     const pos: number[] = [], depth: number[] = [];
+    const wetCorner = (i: number, j: number) => { for (const [a, b] of [[-1, -1], [0, -1], [-1, 0], [0, 0]]) { const ii = i + a, jj = j + b; if (ii >= 0 && jj >= 0 && ii < N && jj < N && w.water[jj * N + ii] !== NO_WATER) return true; } return false; };
+    // hors du bassin réel, l'eau est masquée : pas de nappe qui flotte au-dessus d'un creux voisin
+    const vert = (i: number, j: number) => { const L = lvAt[j * (N + 1) + i]; const y = Number.isNaN(L) ? -999 : L; pos.push(i * CELL, y, j * CELL); const d = y - w.heights[hIdx(i, j)]; depth.push(wetCorner(i, j) ? d : Math.min(d, -1.2)); };
     for (let j = 0; j < N; j++) for (let i = 0; i < N; i++) {
-      const lv = w.water[j * N + i];
-      if (lv === NO_WATER) continue;
-      // les bords tournés vers la terre débordent pour se cacher sous la berge (pas de recouvrement entre cases d'eau)
-      const isW = (ii: number, jj: number) => ii >= 0 && jj >= 0 && ii < N && jj < N && w.water[jj * N + ii] !== NO_WATER;
-      const x0 = i * CELL - (isW(i - 1, j) ? 0 : 2), z0 = j * CELL - (isW(i, j - 1) ? 0 : 2), x1 = (i + 1) * CELL + (isW(i + 1, j) ? 0 : 2), z1 = (j + 1) * CELL + (isW(i, j + 1) ? 0 : 2);
-      const y = lv;
-      const dd = (ii: number, jj: number) => Math.max(0, lv - w.heights[hIdx(Math.min(N, ii), Math.min(N, jj))]);
-      const d00 = dd(i, j), d10 = dd(i + 1, j), d01 = dd(i, j + 1), d11 = dd(i + 1, j + 1);
-      pos.push(x0, y, z0, x0, y, z1, x1, y, z0, x1, y, z0, x0, y, z1, x1, y, z1);
-      depth.push(d00, d01, d10, d10, d01, d11);
+      if (!near[j * N + i]) continue;
+      if ([lvAt[j * (N + 1) + i], lvAt[j * (N + 1) + i + 1], lvAt[(j + 1) * (N + 1) + i], lvAt[(j + 1) * (N + 1) + i + 1]].some(Number.isNaN)) continue;
+      vert(i, j); vert(i, j + 1); vert(i + 1, j); vert(i + 1, j); vert(i, j + 1); vert(i + 1, j + 1);
     }
     const g = new THREE.BufferGeometry();
     g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
@@ -183,6 +210,7 @@ float vn(vec2 p){ vec2 i = floor(p), f = fract(p); f = f*f*(3.0-2.0*f); return m
     this.water.renderOrder = 2;
     this.group.add(this.water);
   }
+
 }
 
 function makeWaterMaterial(s: GameState, u: { uTime: { value: number } }) {
@@ -210,9 +238,10 @@ function makeWaterMaterial(s: GameState, u: { uTime: { value: number } }) {
         vec3 r = reflect(-normalize(uSun), n);
         float spec = pow(max(dot(r, v), 0.0), 80.0) * 1.2;
         col = col * uLight + spec * vec3(1.0, 0.97, 0.9) * uLight;
-        float foam = smoothstep(0.35, 0.0, vD) * (0.55 + 0.45 * sin(p.x * 1.3 + p.y * 1.1 + t * 2.0));
+        float foam = 0.45 * smoothstep(0.3, 0.0, vD) * step(-0.05, vD) * (0.55 + 0.45 * sin(p.x * 1.3 + p.y * 1.1 + t * 2.0));
         col = mix(col, vec3(0.93, 0.96, 0.95) * uLight, foam * 0.55);
-        float a = mix(0.55, 0.92, dk) + fres * 0.08;
+        if (vD < -0.02) discard;
+        float a = mix(0.62, 0.93, dk) + fres * 0.08;
         float f = smoothstep(fogNear, fogFar, vFogDepth);
         gl_FragColor = vec4(mix(col, fogColor, f), a);
         #include <colorspace_fragment>

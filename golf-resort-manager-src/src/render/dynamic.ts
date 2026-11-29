@@ -111,6 +111,36 @@ export class DynamicView {
       g.userData.hole = h.id;
       this.flags.add(g);
     });
+    // mobilier : banc et lave-balles aux départs, bornes de distance (200 / 150 / 100 m)
+    const furn: THREE.BufferGeometry[] = [];
+    for (const h of holes) {
+      const pl = [h.tee, ...h.way, h.green];
+      const d0 = Math.hypot(pl[1][0] - pl[0][0], pl[1][1] - pl[0][1]) || 1;
+      const fx = (pl[1][0] - pl[0][0]) / d0, fz = (pl[1][1] - pl[0][1]) / d0;
+      const bx = h.tee[0] - fx * 4 + fz * 9, bz = h.tee[1] - fz * 4 - fx * 9, by = heightAt(s.world, bx, bz);
+      const yaw = Math.atan2(fx, fz);
+      const bench = [paint(new THREE.BoxGeometry(1.6, 0.06, 0.42).translate(0, 0.45, 0), '#8A5A3B'), paint(new THREE.BoxGeometry(1.6, 0.36, 0.05).translate(0, 0.72, -0.2), '#8A5A3B'), paint(new THREE.BoxGeometry(0.06, 0.45, 0.4).translate(-0.7, 0.22, 0), '#3A3A3A'), paint(new THREE.BoxGeometry(0.06, 0.45, 0.4).translate(0.7, 0.22, 0), '#3A3A3A')];
+      for (const g of bench) furn.push(g.rotateY(yaw).translate(bx, by, bz));
+      const wx = bx + fx * 2.2, wz = bz + fz * 2.2, wy = heightAt(s.world, wx, wz);
+      furn.push(paint(new THREE.CylinderGeometry(0.04, 0.04, 0.9, 5).translate(wx, wy + 0.45, wz), '#2B2B2B'), paint(new THREE.BoxGeometry(0.25, 0.3, 0.2).translate(wx, wy + 0.95, wz), '#123D2D'));
+      // bornes de distance sur le bord du fairway
+      const len = pl.reduce((a, p, i) => (i ? a + Math.hypot(p[0] - pl[i - 1][0], p[1] - pl[i - 1][1]) : 0), 0);
+      [[200, '#3E6FC6'], [150, '#F5F7F2'], [100, '#E25B4F']].forEach(([m, col]) => {
+        const at = len - (m as number); if (at < 40) return;
+        let acc = 0;
+        for (let i = 1; i < pl.length; i++) {
+          const L = Math.hypot(pl[i][0] - pl[i - 1][0], pl[i][1] - pl[i - 1][1]);
+          if (acc + L >= at) {
+            const t = (at - acc) / L, ux = (pl[i][0] - pl[i - 1][0]) / L, uz = (pl[i][1] - pl[i - 1][1]) / L;
+            const x = pl[i - 1][0] + (pl[i][0] - pl[i - 1][0]) * t + uz * 17, z = pl[i - 1][1] + (pl[i][1] - pl[i - 1][1]) * t - ux * 17;
+            furn.push(paint(new THREE.CylinderGeometry(0.07, 0.07, 0.75, 6).translate(x, heightAt(s.world, x, z) + 0.37, z), col as string));
+            break;
+          }
+          acc += L;
+        }
+      });
+    }
+    if (furn.length) { const fm = new THREE.Mesh(mergeGeometries(furn)!, new THREE.MeshLambertMaterial({ vertexColors: true })); fm.castShadow = true; this.flags.add(fm); }
     // panneaux numérotés aux départs
     for (const h of holes) {
       const c = document.createElement('canvas'); c.width = 64; c.height = 64;

@@ -28,7 +28,7 @@ export function buildTerrainTexture(s: GameState, size: number, out?: Uint8Array
   const dryness = se === 'été' ? clamp((env.climate.temp[6] - 20) / 8, 0, 1) * 0.55 : se === 'hiver' ? 0.25 : 0;
   const meadow = mix(mix(hex(P.meadow), hex(P.meadowDry), dryness), [118, 128, 70], 0.32);
   const C: Record<number, RGB> = {
-    [Surf.Meadow]: meadow, [Surf.Rough]: mix(mix(hex(P.rough), hex(P.meadowDry), dryness * 0.5), [70, 110, 50], 0.25), [Surf.Fairway]: [104, 186, 74], [Surf.Green]: [92, 204, 92], [Surf.Fringe]: [96, 192, 80], [Surf.Tee]: [100, 194, 82],
+    [Surf.Meadow]: meadow, [Surf.Rough]: mix(mix(hex(P.rough), hex(P.meadowDry), dryness * 0.5), meadow, 0.35), [Surf.Fairway]: [104, 186, 74], [Surf.Green]: [92, 204, 92], [Surf.Fringe]: [96, 192, 80], [Surf.Tee]: [100, 194, 82],
     [Surf.Bunker]: hex(P.sand), [Surf.Water]: hex(P.deepWater), [Surf.Path]: [205, 190, 158], [Surf.Road]: [88, 91, 96], [Surf.Forest]: [76, 98, 52], [Surf.Rock]: hex(P.rock),
     [Surf.Flowers]: mix(meadow, [90, 140, 60], 0.3), [Surf.DeepRough]: mix([150, 152, 86], hex(P.meadowDry), 0.3), [Surf.Parking]: [112, 114, 118], [Surf.Sand]: hex(P.sand), [Surf.Range]: [104, 176, 76],
   };
@@ -65,11 +65,17 @@ export function buildTerrainTexture(s: GameState, size: number, out?: Uint8Array
     let k = 1 + (n1 - 0.5) * 0.14 + (n2 - 0.5) * 0.08 + (n3 - 0.5) * 0.05;
     const grassy = sf === Surf.Meadow || sf === Surf.Rough || sf === Surf.Forest || sf === Surf.Flowers || sf === Surf.DeepRough;
     const TURF = (q: number) => q === Surf.Fairway || q === Surf.Green || q === Surf.Fringe || q === Surf.Tee;
-    if (TURF(s00) || TURF(s10) || TURF(s01) || TURF(s11)) {
+    // la santé du gazon est aussi écrite un peu au-delà des zones tondues (pas de liseré au bord)
+    let nearTurf = TURF(s00) || TURF(s10) || TURF(s01) || TURF(s11);
+    if (!nearTurf) for (const [ox, oz] of [[3, 0], [-3, 0], [0, 3], [0, -3], [2, 2], [-2, 2], [2, -2], [-2, -2]]) {
+      const ii = Math.min(SN - 1, Math.max(0, i0 + ox)), jj = Math.min(SN - 1, Math.max(0, j0 + oz));
+      if (TURF(w.surf[jj * SN + ii])) { nearTurf = true; break; }
+    }
+    if (nearTurf) {
       // canal alpha = santé du gazon tondu du trou le plus proche (le shader en déduit sa couleur, avec des bords nets)
       let best = -1, bd = 70;
       for (let h = 0; h < holes.length; h++) { const p = projectOnRoute(routes[h], [x, z]); if (p.off < bd) { bd = p.off; best = h; } }
-      const turfAt = TURF(sf) ? sf : [s00, s10, s01, s11].find(TURF)!;
+      const turfAt = TURF(sf) ? sf : [s00, s10, s01, s11].find(TURF) ?? Surf.Fairway;
       const hc = best >= 0 ? holes[best].cond : { green: 80, fairway: 80 };
       const cond = turfAt === Surf.Green || turfAt === Surf.Fringe ? hc.green : hc.fairway;
       const mowed = best >= 0 ? (holes[best] as { mowed?: number }).mowed : undefined;
@@ -90,7 +96,7 @@ export function buildTerrainTexture(s: GameState, size: number, out?: Uint8Array
     const ci = Math.floor(x / CELL), cj = Math.floor(z / CELL);
     if (sf !== Surf.Water && ci > 0 && cj > 0 && ci < N - 1 && cj < N - 1) {
       const wl = w.water[cj * N + ci + 1] !== NO_WATER || w.water[cj * N + ci - 1] !== NO_WATER || w.water[(cj + 1) * N + ci] !== NO_WATER || w.water[(cj - 1) * N + ci] !== NO_WATER;
-      if (wl && grassy) c = mix(c, hex(P.soil), 0.35 + n2 * 0.3);
+      void wl;
     }
     let r = c[0] * k, g = c[1] * k, b = c[2] * k;
     // neige en plaques

@@ -20,6 +20,7 @@ const e = new Engine(document.getElementById('c') as HTMLCanvasElement, s, (q.ge
 e.resize();
 const r = e.rig;
 let fx = q.get('x'), fz = q.get('z');
+if (q.get('hole')) { const h = s.holes[Number(q.get('hole')) - 1]; fx = String((h.tee[0] + h.green[0]) / 2); fz = String((h.tee[1] + h.green[1]) / 2); if (q.get('end') === 'green') { fx = String(h.green[0]); fz = String(h.green[1]); } if (q.get('end') === 'tee') { fx = String(h.tee[0]); fz = String(h.tee[1]); } }
 if (q.get('focuscart')) { const v = s.vehicles.find((x) => x.kind === 'cart' && x.flight !== undefined); if (v) { fx = String(v.x); fz = String(v.z); } }
 if (q.get('golfer')) { const a = s.agents.find((x) => x.state === 'play'); if (a) { fx = String(a.x); fz = String(a.z); } }
 const hub = s.buildings[0];

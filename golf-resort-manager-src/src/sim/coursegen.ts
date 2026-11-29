@@ -3,6 +3,7 @@ import { Rng } from '../core/rng';
 import { Surf } from './surfaces';
 import { World, ownedAt, waterAt, heightAt, NO_WATER, inWorld, sculpt, paintCircle } from './world';
 import { slope, RoadInfo } from './terrain';
+import { plantParkland } from './course';
 import { Hole, P2, paintHole, paintPath, polyLen, pointAlong, newCondition, dist, clearTrees, paintBlob, autoPar } from './course';
 
 export interface Seg { a: P2; b: P2; r: number }
@@ -232,6 +233,7 @@ export function layoutDomain(w: World, road: RoadInfo, seed: number): Layout {
   if (!holes) throw new Error('Impossible d\'implanter le parcours');
 
   for (const h of holes) paintHole(w, h, { seed });
+  plantParkland(w, holes, seed);
   for (const h of holes) h.pin = pinFor(h, rng);
   // chemins : club-house → départ 1, green → départ suivant, green 9 → club-house
   paintPath(w, [hub[0], hub[1] - 34], holes[0].tee);
