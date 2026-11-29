@@ -10,60 +10,133 @@ import { findB, AXES } from '../sim/places';
 import type { TP } from '../sim/golf';
 import { currentConditions } from '../sim/weather';
 
-function paint(g: THREE.BufferGeometry, c: string) {
+/** BODY : teinte de carrosserie (prend la couleur de l'instance) ; les autres couleurs restent fixes */
+const BODY = '#FFFFFF';
+function paint(g: THREE.BufferGeometry, c: string, tint = c === BODY) {
   const geo = g.index ? g.toNonIndexed() : g;
-  const col = new THREE.Color(c), n = geo.attributes.position.count, a = new Float32Array(n * 3);
-  for (let i = 0; i < n; i++) { a[i * 3] = col.r; a[i * 3 + 1] = col.g; a[i * 3 + 2] = col.b; }
+  const col = new THREE.Color(c), n = geo.attributes.position.count, a = new Float32Array(n * 3), t = new Float32Array(n);
+  for (let i = 0; i < n; i++) { a[i * 3] = col.r; a[i * 3 + 1] = col.g; a[i * 3 + 2] = col.b; t[i] = tint ? 1 : 0; }
   geo.setAttribute('color', new THREE.BufferAttribute(a, 3));
+  geo.setAttribute('aTint', new THREE.BufferAttribute(t, 1));
   if (geo.attributes.uv) geo.deleteAttribute('uv');
+  if (geo.attributes.uv2) geo.deleteAttribute('uv2');
   return geo;
 }
-const wheel = (x: number, z: number, r = 0.33, w = 0.22) => paint(new THREE.CylinderGeometry(r, r, w, 10).rotateZ(Math.PI / 2).translate(x, r, z), '#1E1E1E');
+const box = (w: number, h: number, d: number, x: number, y: number, z: number, c: string, rx = 0, ry = 0) =>
+  paint(new THREE.BoxGeometry(w, h, d).rotateX(rx).rotateY(ry).translate(x, y, z), c);
+const cylX = (r: number, w: number, x: number, y: number, z: number, c: string, seg = 12) => paint(new THREE.CylinderGeometry(r, r, w, seg).rotateZ(Math.PI / 2).translate(x, y, z), c);
+/** roue : pneu, jante, moyeu */
+const wheel = (x: number, z: number, r = 0.33, w = 0.22, rim = '#C9CDD1') => mergeGeometries([
+  cylX(r, w, x, r, z, '#1C1C1C', 14),
+  cylX(r * 0.62, w + 0.02, x, r, z, rim, 10),
+  cylX(r * 0.2, w + 0.05, x, r, z, '#55595D', 6),
+])!;
+/** profil latéral (z, y) extrudé sur la largeur (x) avec chanfrein */
+function profile(pts: [number, number][], width: number, c: string, bevel = 0.04) {
+  const sh = new THREE.Shape(pts.map(([z, y]) => new THREE.Vector2(z, y)));
+  const g = new THREE.ExtrudeGeometry(sh, { depth: width - bevel * 2, bevelEnabled: bevel > 0, bevelSize: bevel, bevelThickness: bevel, bevelSegments: 1, curveSegments: 4 });
+  g.translate(0, 0, -(width - bevel * 2) / 2);
+  g.rotateY(-Math.PI / 2);
+  return paint(g, c);
+}
 
 function carGeo() {
+  // berline compacte : caisse galbée, capot plongeant, pavillon vitré, boucliers, optiques, rétroviseurs
+  const body = profile([[-2.1, 0.32], [2.08, 0.32], [2.16, 0.5], [2.12, 0.7], [1.95, 0.8], [1.0, 0.93], [-1.75, 0.98], [-2.05, 0.92], [-2.16, 0.68]], 1.78, BODY, 0.06);
+  const glass = profile([[-1.78, 0.94], [0.98, 0.92], [0.3, 1.38], [-1.05, 1.42], [-1.62, 1.12]], 1.6, '#24313B', 0.04);
+  const roof = profile([[0.22, 1.4], [0.32, 1.42], [-1.05, 1.47], [-1.2, 1.44]], 1.5, BODY, 0.03);
   return mergeGeometries([
-    paint(new THREE.BoxGeometry(1.78, 0.62, 4.2).translate(0, 0.62, 0), '#FFFFFF'),
-    paint(new THREE.BoxGeometry(1.6, 0.56, 2.2).translate(0, 1.2, -0.25), '#FFFFFF'),
-    paint(new THREE.BoxGeometry(1.64, 0.44, 2.0).translate(0, 1.2, -0.25), '#2A3540'),
-    paint(new THREE.BoxGeometry(1.5, 0.12, 0.05).translate(0, 0.72, 2.11), '#F2EFD0'),
-    paint(new THREE.BoxGeometry(1.5, 0.1, 0.05).translate(0, 0.74, -2.11), '#B8302B'),
-    wheel(-0.82, 1.3), wheel(0.82, 1.3), wheel(-0.82, -1.3), wheel(0.82, -1.3),
+    body, glass, roof,
+    box(0.08, 0.46, 0.14, -0.81, 1.16, -0.38, BODY), box(0.08, 0.46, 0.14, 0.81, 1.16, -0.38, BODY),       // montants
+    box(1.86, 0.2, 0.22, 0, 0.42, 2.06, '#2C2F33'), box(1.86, 0.22, 0.22, 0, 0.42, -2.08, '#2C2F33'),     // boucliers
+    box(0.42, 0.1, 0.06, -0.62, 0.72, 2.1, '#F4F2E4'), box(0.42, 0.1, 0.06, 0.62, 0.72, 2.1, '#F4F2E4'), // phares
+    box(0.5, 0.1, 0.06, 0, 0.6, 2.12, '#1E2226'),                                                         // calandre
+    box(0.4, 0.12, 0.06, -0.64, 0.8, -2.12, '#B5261E'), box(0.4, 0.12, 0.06, 0.64, 0.8, -2.12, '#B5261E'), // feux
+    box(0.4, 0.12, 0.06, 0, 0.55, -2.18, '#E8E8E0'),                                                     // plaque
+    box(0.18, 0.1, 0.08, -0.95, 1.0, 0.75, BODY), box(0.18, 0.1, 0.08, 0.95, 1.0, 0.75, BODY),           // rétros
+    box(1.8, 0.1, 3.0, 0, 0.27, 0, '#1E1E1E'),
+    wheel(-0.8, 1.32), wheel(0.8, 1.32), wheel(-0.8, -1.3), wheel(0.8, -1.3),
   ])!;
 }
 function mowerGeo() {
+  // tondeuse autoportée à cylindres : capot, siège, arceau, volant, cinq unités de coupe
+  const units: THREE.BufferGeometry[] = [];
+  for (const [x, z] of [[-0.9, 1.55], [0, 1.75], [0.9, 1.55], [-0.55, 0.95], [0.55, 0.95]]) {
+    units.push(cylX(0.17, 0.72, x, 0.2, z, '#3A3E42', 10), box(0.78, 0.08, 0.42, x, 0.42, z, BODY), box(0.06, 0.3, 0.42, x - 0.38, 0.22, z, '#2B2B2B'), box(0.06, 0.3, 0.42, x + 0.38, 0.22, z, '#2B2B2B'));
+  }
+  const hood = profile([[-1.05, 0.45], [0.25, 0.45], [0.25, 0.85], [-0.2, 1.0], [-0.95, 1.0], [-1.05, 0.8]], 1.0, BODY, 0.05);
   return mergeGeometries([
-    paint(new THREE.BoxGeometry(1.0, 0.5, 1.7).translate(0, 0.65, 0), '#FFFFFF'),
-    paint(new THREE.BoxGeometry(0.5, 0.5, 0.5).translate(0, 1.05, -0.35), '#2B2B2B'),
-    paint(new THREE.BoxGeometry(2.3, 0.3, 0.8).translate(0, 0.25, 1.25), '#FFFFFF'),
-    paint(new THREE.CylinderGeometry(0.03, 0.03, 1.2, 4).translate(0.4, 1.4, -0.6), '#2B2B2B'),
-    paint(new THREE.BoxGeometry(1.2, 0.05, 1.2).translate(0, 2.0, -0.4), '#E9E6DA'),
-    wheel(-0.55, -0.55, 0.36, 0.3), wheel(0.55, -0.55, 0.36, 0.3), wheel(-0.5, 0.45, 0.25, 0.2), wheel(0.5, 0.45, 0.25, 0.2),
+    hood, ...units,
+    box(1.0, 0.18, 1.7, 0, 0.42, -0.2, '#2B2B2B'),
+    box(0.55, 0.12, 0.5, 0, 1.05, 0.25, '#1E1E1E'), box(0.55, 0.45, 0.1, 0, 1.25, 0.02, '#1E1E1E'),       // siège
+    paint(new THREE.TorusGeometry(0.17, 0.025, 4, 10).rotateX(-1.0).translate(0, 1.35, 0.72), '#1E1E1E'),
+    paint(new THREE.CylinderGeometry(0.025, 0.025, 0.6, 4).rotateX(0.5).translate(0, 1.1, 0.62), '#1E1E1E'),
+    box(0.07, 1.3, 0.07, -0.5, 1.45, -0.15, '#2B2B2B'), box(0.07, 1.3, 0.07, 0.5, 1.45, -0.15, '#2B2B2B'), box(1.07, 0.07, 0.07, 0, 2.1, -0.15, '#2B2B2B'), // arceau
+    box(0.8, 0.05, 0.08, 0, 0.62, 0.38, '#F2C14E'),
+    wheel(-0.55, 0.45, 0.4, 0.32, '#2B2B2B'), wheel(0.55, 0.45, 0.4, 0.32, '#2B2B2B'), wheel(-0.48, -0.85, 0.26, 0.2), wheel(0.48, -0.85, 0.26, 0.2),
   ])!;
 }
 function cartGeo() {
+  // voiturette : capot avant galbé, plancher, banquette, pare-brise, toit sur montants, porte-sacs et deux sacs
   const posts: THREE.BufferGeometry[] = [];
-  for (const [x, z] of [[-0.62, 0.55], [0.62, 0.55], [-0.62, -0.95], [0.62, -0.95]]) posts.push(paint(new THREE.CylinderGeometry(0.03, 0.03, 1.15, 4).translate(x, 1.45, z), '#2B2B2B'));
+  for (const sx of [-0.6, 0.6]) {
+    posts.push(paint(new THREE.CylinderGeometry(0.025, 0.025, 1.2, 5).rotateX(-0.22).translate(sx, 1.55, 0.62), '#2B2B2B'));
+    posts.push(paint(new THREE.CylinderGeometry(0.025, 0.025, 1.18, 5).translate(sx, 1.5, -0.62), '#2B2B2B'));
+  }
+  const cowl = profile([[0.55, 0.3], [1.28, 0.3], [1.32, 0.55], [1.18, 0.78], [0.62, 0.86], [0.55, 0.8]], 1.24, BODY, 0.05);
+  const rear = profile([[-1.3, 0.3], [-0.2, 0.3], [-0.2, 0.7], [-1.2, 0.72], [-1.32, 0.55]], 1.24, BODY, 0.05);
   return mergeGeometries([
-    paint(new THREE.BoxGeometry(1.25, 0.42, 2.4).translate(0, 0.5, 0), '#FFFFFF'),
-    paint(new THREE.BoxGeometry(1.15, 0.12, 0.7).translate(0, 0.82, -0.2), '#2E3A33'),
-    paint(new THREE.BoxGeometry(1.15, 0.45, 0.1).translate(0, 1.05, -0.55), '#2E3A33'),
-    paint(new THREE.BoxGeometry(1.2, 0.5, 0.06).translate(0, 1.2, 0.62).rotateX(-0.25), '#9FB7C2'),
-    paint(new THREE.BoxGeometry(1.4, 0.08, 2.1).translate(0, 2.05, -0.2), '#FFFFFF'),
-    paint(new THREE.CylinderGeometry(0.16, 0.15, 0.85, 8).translate(0, 1.0, -1.05).rotateX(0.2), '#173D4A'),
-    ...posts,
-    wheel(-0.6, 0.8, 0.22, 0.18), wheel(0.6, 0.8, 0.22, 0.18), wheel(-0.6, -0.8, 0.22, 0.18), wheel(0.6, -0.8, 0.22, 0.18),
+    cowl, rear, ...posts,
+    box(1.2, 0.08, 0.8, 0, 0.32, 0.2, '#2E3236'),                                                       // plancher
+    box(1.15, 0.14, 0.62, 0, 0.78, -0.48, '#E9E4D6'), box(1.15, 0.46, 0.12, 0, 0.98, -0.8, '#E9E4D6'),   // banquette
+    box(1.2, 0.62, 0.04, 0, 1.3, 0.72, '#B9CCD6', 0.22),                                                 // pare-brise
+    box(1.36, 0.07, 2.0, 0, 2.12, -0.05, BODY), box(1.4, 0.04, 2.04, 0, 2.08, -0.05, '#2B2B2B'),         // toit
+    paint(new THREE.TorusGeometry(0.16, 0.022, 4, 10).rotateX(-1.1).translate(-0.3, 1.05, 0.3), '#1E1E1E'),
+    paint(new THREE.CylinderGeometry(0.02, 0.02, 0.5, 4).rotateX(0.45).translate(-0.3, 0.85, 0.4), '#1E1E1E'),
+    box(1.1, 0.06, 0.4, 0, 0.75, -1.3, '#2B2B2B'),                                                       // porte-sacs
+    paint(new THREE.CylinderGeometry(0.15, 0.14, 0.9, 8).rotateX(0.25).translate(-0.27, 1.15, -1.25), '#173D4A'),
+    paint(new THREE.CylinderGeometry(0.15, 0.14, 0.9, 8).rotateX(0.25).translate(0.27, 1.15, -1.25), '#7A2E2A'),
+    paint(new THREE.CylinderGeometry(0.17, 0.17, 0.06, 8).rotateX(0.25).translate(-0.27, 1.61, -1.13), '#1E1E1E'),
+    paint(new THREE.CylinderGeometry(0.17, 0.17, 0.06, 8).rotateX(0.25).translate(0.27, 1.61, -1.13), '#1E1E1E'),
+    box(0.3, 0.08, 0.04, -0.4, 0.66, 1.3, '#F4F2E4'), box(0.3, 0.08, 0.04, 0.4, 0.66, 1.3, '#F4F2E4'),
+    wheel(-0.58, 0.85, 0.23, 0.2), wheel(0.58, 0.85, 0.23, 0.2), wheel(-0.58, -0.85, 0.23, 0.2), wheel(0.58, -0.85, 0.23, 0.2),
   ])!;
 }
 function pickerGeo() {
+  // tracteur compact protégé par une cage grillagée, ramasseur de balles attelé
   const cage: THREE.BufferGeometry[] = [];
-  for (let k = 0; k < 5; k++) cage.push(paint(new THREE.BoxGeometry(0.05, 1.1, 1.3).translate(-0.6 + k * 0.3, 1.35, 0), '#2B2B2B'));
+  for (let k = 0; k < 6; k++) cage.push(box(0.03, 1.15, 0.03, -0.62, 1.55, -0.6 + k * 0.24, '#2B2B2B'), box(0.03, 1.15, 0.03, 0.62, 1.55, -0.6 + k * 0.24, '#2B2B2B'));
+  for (let k = 0; k < 5; k++) cage.push(box(0.03, 0.03, 1.25, -0.62 + k * 0.31, 2.12, 0, '#2B2B2B'));
+  const hood = profile([[0.2, 0.55], [1.35, 0.55], [1.4, 0.85], [1.2, 1.12], [0.2, 1.15]], 0.9, BODY, 0.06);
+  const gang: THREE.BufferGeometry[] = [];
+  for (const x of [-1.0, 0, 1.0]) gang.push(cylX(0.22, 0.85, x, 0.22, -1.9, '#4A4E52', 10), box(0.9, 0.06, 0.5, x, 0.5, -1.9, '#E0B83A'));
   return mergeGeometries([
-    paint(new THREE.BoxGeometry(1.2, 0.5, 2.2).translate(0, 0.55, 0), '#FFFFFF'),
-    paint(new THREE.BoxGeometry(1.3, 0.06, 1.4).translate(0, 1.95, 0), '#FFFFFF'),
-    ...cage,
-    paint(new THREE.BoxGeometry(2.6, 0.25, 0.6).translate(0, 0.15, -1.7), '#555555'),
-    wheel(-0.6, 0.7, 0.28), wheel(0.6, 0.7, 0.28), wheel(-0.6, -0.7, 0.28), wheel(0.6, -0.7, 0.28),
+    hood, ...cage, ...gang,
+    box(1.1, 0.3, 2.4, 0, 0.55, -0.1, '#2B2B2B'),
+    box(1.3, 0.06, 1.4, 0, 2.15, 0, BODY),
+    box(0.55, 0.12, 0.5, 0, 1.1, -0.35, '#1E1E1E'), box(0.55, 0.42, 0.1, 0, 1.3, -0.58, '#1E1E1E'),
+    box(0.06, 0.06, 1.0, 0, 0.45, -1.35, '#2B2B2B'), box(2.9, 0.08, 0.08, 0, 0.5, -1.65, '#2B2B2B'),
+    wheel(-0.62, -0.55, 0.42, 0.3, '#E0B83A'), wheel(0.62, -0.55, 0.42, 0.3, '#E0B83A'), wheel(-0.55, 0.95, 0.3, 0.22, '#E0B83A'), wheel(0.55, 0.95, 0.3, 0.22, '#E0B83A'),
   ])!;
+}
+/** matériau des véhicules : seules les pièces de carrosserie prennent la couleur de l'instance */
+function vehicleMaterial() {
+  const m = new THREE.MeshLambertMaterial({ vertexColors: true });
+  m.onBeforeCompile = (sh) => {
+    sh.vertexShader = sh.vertexShader
+      .replace('#include <common>', '#include <common>\nattribute float aTint;')
+      .replace('#include <color_vertex>', `#if defined( USE_COLOR ) || defined( USE_INSTANCING_COLOR )
+vColor = vec3( 1.0 );
+#endif
+#ifdef USE_COLOR
+vColor *= color;
+#endif
+#ifdef USE_INSTANCING_COLOR
+vColor.xyz *= mix( vec3( 1.0 ), instanceColor.xyz, aTint );
+#endif`);
+  };
+  m.customProgramCacheKey = () => 'veh1';
+  return m;
 }
 
 export class DynamicView {
@@ -84,7 +157,7 @@ export class DynamicView {
   shownVehicles: { id: number; x: number; y: number; z: number }[] = [];
 
   constructor(shadows: boolean) {
-    const mat = new THREE.MeshLambertMaterial({ vertexColors: true });
+    const mat = vehicleMaterial();
     this.cars = new THREE.InstancedMesh(carGeo(), mat, 140);
     this.mowers = new THREE.InstancedMesh(mowerGeo(), mat, 12);
     this.pickers = new THREE.InstancedMesh(pickerGeo(), mat, 4);

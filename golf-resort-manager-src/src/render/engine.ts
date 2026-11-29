@@ -34,7 +34,7 @@ export class Engine {
   private bGroup = new THREE.Group();
   private bMeshes = new Map<number, { key: string; obj: THREE.Group }>();
   private glassMat = new THREE.MeshLambertMaterial({ color: '#3B5566', emissive: '#FFC870', emissiveIntensity: 0 });
-  private bMat = new THREE.MeshLambertMaterial({ vertexColors: true });
+  private bMat = buildingMaterial();
   private rain: THREE.LineSegments;
   private snow: THREE.Points;
   private ghost: THREE.Mesh;
@@ -413,4 +413,78 @@ export class Engine {
     this.rig.dispose();
     this.renderer.dispose();
   }
+}
+
+/** matériau des bâtiments : motifs procéduraux selon aMat (pierre, tuiles, bois, tôle, enduit, ardoise) */
+function buildingMaterial() {
+  const m = new THREE.MeshLambertMaterial({ vertexColors: true, side: THREE.DoubleSide });
+  m.onBeforeCompile = (sh) => {
+    sh.vertexShader = sh.vertexShader
+      .replace('#include <common>', '#include <common>\nattribute float aMat;\nvarying float vMat;\nvarying vec3 vWp;\nvarying vec3 vWn;')
+      .replace('#include <begin_vertex>', '#include <begin_vertex>\nvMat = aMat;\nvWp = (modelMatrix * vec4(transformed, 1.0)).xyz;\nvWn = normalize(mat3(modelMatrix) * objectNormal);');
+    sh.fragmentShader = sh.fragmentShader
+      .replace('#include <common>', `#include <common>
+varying float vMat;
+varying vec3 vWp;
+varying vec3 vWn;
+float bh(vec2 p){ return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
+float bn(vec2 p){ vec2 i = floor(p), f = fract(p); f = f*f*(3.0-2.0*f);
+  return mix(mix(bh(i), bh(i+vec2(1,0)), f.x), mix(bh(i+vec2(0,1)), bh(i+vec2(1,1)), f.x), f.y); }
+// coordonnée horizontale le long de la face
+float faceU(vec3 n, vec3 p){ return abs(n.x) > abs(n.z) ? p.z : p.x; }
+float pattern(float mt, vec3 p, vec3 n){
+  float k = 1.0;
+  float up = abs(n.y);
+  float u = faceU(n, p);
+  if (mt < 0.5) return 1.0;
+  if (mt < 1.5) { // pierre : assises irrégulières, joints clairs
+    vec2 q = vec2(u, p.y);
+    if (up > 0.7) q = p.xz;
+    float row = floor(q.y / 0.32);
+    float off = bh(vec2(row, 3.0)) * 0.7;
+    float len = 0.45 + bh(vec2(row, 9.0)) * 0.35;
+    float col = floor((q.x + off) / len);
+    vec2 f = vec2(fract((q.x + off) / len) * len, fract(q.y / 0.32) * 0.32);
+    float j = min(min(f.x, len - f.x), min(f.y, 0.32 - f.y));
+    float w = fwidth(q.y) * 1.5 + 0.012;
+    float joint = smoothstep(0.0, w + 0.02, j);
+    float tint = 0.82 + bh(vec2(col, row)) * 0.3;
+    float fade = clamp(1.0 - fwidth(q.y) * 6.0, 0.0, 1.0);
+    k = mix(1.0, mix(1.12, tint, joint) * (0.94 + bn(q * 6.0) * 0.1), fade);
+  } else if (mt < 2.5 || (mt > 5.5 && mt < 6.5)) { // tuiles / ardoises : rangs selon la hauteur
+    float slate = step(5.5, mt);
+    float rowH = mix(0.24, 0.2, slate);
+    float row = floor(p.y / rowH * (1.0 + up));
+    float fy = fract(p.y / rowH * (1.0 + up));
+    float uu = (abs(n.x) > abs(n.z) ? p.z : p.x);
+    float tw = mix(0.26, 0.34, slate);
+    float fx = fract(uu / tw + mod(row, 2.0) * 0.5);
+    float shade = 0.72 + 0.28 * smoothstep(0.0, 0.85, fy);
+    float gap = mix(0.85 + 0.15 * smoothstep(0.0, 0.12, min(fx, 1.0 - fx)), 0.9 + 0.1 * smoothstep(0.0, 0.05, min(fx, 1.0 - fx)), slate);
+    float tint = 0.88 + bh(vec2(floor(uu / tw + mod(row, 2.0) * 0.5), row)) * 0.22;
+    float fade = clamp(1.0 - fwidth(p.y) * 8.0, 0.0, 1.0);
+    k = mix(1.0, shade * gap * tint, fade);
+  } else if (mt < 3.5) { // bois : lames verticales (horizontales sur les sols)
+    float x = up > 0.7 ? p.x : u;
+    float y = up > 0.7 ? p.z : p.y;
+    float pl = 0.16;
+    float f = fract(x / pl);
+    float fade = clamp(1.0 - fwidth(x) * 8.0, 0.0, 1.0);
+    float grain = 0.92 + bn(vec2(x * 40.0, y * 2.0)) * 0.14;
+    float tint = 0.9 + bh(vec2(floor(x / pl), 1.0)) * 0.18;
+    k = mix(1.0, grain * tint * (0.8 + 0.2 * smoothstep(0.0, 0.1, min(f, 1.0 - f))), fade);
+  } else if (mt < 4.5) { // tôle ondulée
+    float x = up > 0.7 ? p.x + p.z : u;
+    float fade = clamp(1.0 - fwidth(x) * 10.0, 0.0, 1.0);
+    k = mix(1.0, 0.86 + 0.14 * (0.5 + 0.5 * sin(x * 6.2831 / 0.15)), fade) * (0.96 + bn(p.xy * 0.8 + p.z) * 0.08);
+  } else if (mt < 5.5) { // enduit
+    k = 0.93 + bn(vec2(u, p.y) * 3.0) * 0.08 + bn(vec2(u, p.y) * 0.4) * 0.06;
+    k *= 1.0 - smoothstep(0.6, 0.0, p.y - floor(p.y / 100.0) * 100.0) * 0.0;
+  }
+  return k;
+}`)
+      .replace('#include <color_fragment>', '#include <color_fragment>\ndiffuseColor.rgb *= pattern(vMat, vWp, normalize(vWn));');
+  };
+  m.customProgramCacheKey = () => 'bmat1';
+  return m;
 }
