@@ -3,6 +3,8 @@ import { newGame } from '../../src/sim/state';
 import { fastForward } from '../../src/sim/tick';
 import { sum } from '../../src/sim/economy';
 import { monthName } from '../../src/sim/calendar';
+import { appendFileSync } from 'node:fs';
+const out = (l: string) => appendFileSync(process.env.BALANCE_OUT ?? '/tmp/balance.txt', l + '\n');
 
 it.skipIf(!process.env.BALANCE_YEARS)('carrière passive', () => {
   const years = Number(process.env.BALANCE_YEARS ?? 2);
@@ -17,9 +19,9 @@ it.skipIf(!process.env.BALANCE_YEARS)('carrière passive', () => {
       const members = s.golfers.filter((g) => g.member).length;
       const days = s.stats.filter((x) => x.day >= s.time.day - 30);
       const vis = days.reduce((a, x) => a + x.visitors, 0);
-      console.log(`${monthName(L.m).slice(0, 4)} ${L.y} | rec ${Math.round(sum(L.rev))} | ch ${Math.round(sum(L.exp))} | caisse ${Math.round(s.cash)} | visiteurs ${vis} | membres ${members} | sat ${s.satisfaction.toFixed(0)} | rép ${s.reputation.toFixed(0)} | état ${days.length ? days[days.length - 1].condition : 0} | ${Math.round((Date.now() - t0) / 1000)}s`);
-      console.log('   R', JSON.stringify(Object.fromEntries(Object.entries(L.rev).map(([k, v]) => [k, Math.round(v)]))), 'C', JSON.stringify(Object.fromEntries(Object.entries(L.exp).map(([k, v]) => [k, Math.round(v)]))));
+      out(`${monthName(L.m).slice(0, 4)} ${L.y} | rec ${Math.round(sum(L.rev))} | ch ${Math.round(sum(L.exp))} | caisse ${Math.round(s.cash)} | visiteurs ${vis} | membres ${members} | sat ${s.satisfaction.toFixed(0)} | rép ${s.reputation.toFixed(0)} | état ${days.length ? days[days.length - 1].condition : 0} | ${Math.round((Date.now() - t0) / 1000)}s`);
+      out('   R ' + JSON.stringify(Object.fromEntries(Object.entries(L.rev).map(([k, v]) => [k, Math.round(v)]))) + ' C ' + JSON.stringify(Object.fromEntries(Object.entries(L.exp).map(([k, v]) => [k, Math.round(v)]))));
     }
   }
-  console.log('fin', s.time.day, s.gameOver ?? 'OK', Math.round(s.cash));
+  out(`fin ${s.time.day} ${s.gameOver ?? 'OK'} ${Math.round(s.cash)}`);
 }, 3600_000);
