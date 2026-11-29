@@ -31,7 +31,7 @@ function teeFree(s: GameState, f: Flight) {
   for (const o of s.flights) {
     if (o === f || o.holeIdx !== f.holeIdx || o.state !== 'play') continue;
     if (o.shot && o.balls.some((b) => b.fromTee)) return false;
-    for (const b of o.balls) if (!b.holed && Math.hypot(b.x - h.tee[0], b.z - h.tee[1]) < 230 && b.lie !== Surf.Green) return false;
+    for (const b of o.balls) if (!b.holed && Math.hypot(b.x - h.tee[0], b.z - h.tee[1]) < 190 && b.lie !== Surf.Green) return false;
     if (o.balls.some((b) => b.fromTee)) return false;
   }
   return true;
@@ -95,6 +95,24 @@ export function standAt(ball: { x: number; z: number }, pin: P2, putt: boolean):
   return [ball.x + uz * side, ball.z - ux * side, Math.atan2(-uz, ux)];
 }
 
+function walkMembers(s: GameState, f: Flight, members: Agent[], h: ReturnType<typeof holeAt>, dt: number, skip: number) {
+  let moving = false;
+  members.forEach((m, i) => {
+    if (i === skip) return;
+    const b = f.balls[i];
+    if (b.holed) {
+      // attend au bord du green
+      const gx = h.green[0] + Math.cos(i * 1.9 + 1) * (h.greenR + 2.5), gz = h.green[1] + Math.sin(i * 1.9 + 1) * (h.greenR + 2.5);
+      if (Math.hypot(m.x - gx, m.z - gz) > 1 && f.balls.some((x) => !x.holed)) { if (stepTo(s, m, [gx, gz], dt)) moving = true; }
+      return;
+    }
+    const [sx, sz] = standAt(b, h.pin, b.lie === Surf.Green);
+    if (Math.hypot(m.x - sx, m.z - sz) > 0.6) { if (stepTo(s, m, [sx, sz], dt)) moving = true; }
+    else if (m.anim === 'walk') { m.anim = 'idle'; }
+  });
+  return moving;
+}
+
 function playUpdate(s: GameState, f: Flight, members: Agent[], dt: number, r: Rng, open: boolean) {
   const t = now(s);
   const h = holeAt(s, f.holeIdx);
@@ -126,38 +144,34 @@ function playUpdate(s: GameState, f: Flight, members: Agent[], dt: number, r: Rn
       m.anim = 'idle';
       f.shot = null;
     }
-    // pendant le coup, les autres restent immobiles
+    // pendant le coup, les partenaires rejoignent déjà leur balle (rythme de jeu réaliste)
+    walkMembers(s, f, members, h, dt, sh.member);
     return;
   }
   if (!open) { f.waitTotal += dt; for (const m of members) if (m.anim === 'walk') m.anim = 'idle'; return; }
   // marche vers les balles
-  let moving = false;
-  members.forEach((m, i) => {
-    const b = f.balls[i];
-    if (b.holed) {
-      // attend au bord du green
-      const gx = h.green[0] + Math.cos(i * 1.9 + 1) * (h.greenR + 2.5), gz = h.green[1] + Math.sin(i * 1.9 + 1) * (h.greenR + 2.5);
-      if (Math.hypot(m.x - gx, m.z - gz) > 1 && f.balls.some((x) => !x.holed)) { if (stepTo(s, m, [gx, gz], dt)) moving = true; }
-      return;
-    }
-    const [sx, sz] = standAt(b, h.pin, b.lie === Surf.Green);
-    if (Math.hypot(m.x - sx, m.z - sz) > 0.6) { if (stepTo(s, m, [sx, sz], dt)) moving = true; }
-    else { m.anim = 'idle'; }
-  });
-  if (moving) return;
-  // tous à leur balle : celui qui est le plus loin du trou joue
-  let pick = -1, far = -1;
+  const moving = walkMembers(s, f, members, h, dt, -1);
+  void moving;
+  // « ready golf » : parmi les joueurs arrivés à leur balle, le plus éloigné du trou joue (sur le départ : ordre d'honneur)
+  let pick = -1, far = -1, remaining = 0;
   f.balls.forEach((b, i) => {
     if (b.holed) return;
+    remaining++;
+    const [sx, sz] = standAt(b, h.pin, b.lie === Surf.Green);
+    const ready = Math.hypot(members[i].x - sx, members[i].z - sz) <= 0.6;
     const d = b.fromTee ? 1000 - i : Math.hypot(h.pin[0] - b.x, h.pin[1] - b.z);
+    if (!ready && !(b.fromTee && d > far)) return;
+    if (!ready) { far = d; pick = -2; return; } // sur le départ, on attend son tour
     if (d > far) { far = d; pick = i; }
   });
+  if (pick === -2) return;
+  if (pick < 0 && remaining > 0) return;
   if (pick < 0) { finishHole(s, f, members); return; }
   const m = members[pick], b = f.balls[pick];
   const [sx, sz, yaw] = standAt(b, h.pin, b.lie === Surf.Green);
   m.x = sx; m.z = sz; m.yaw = yaw; m.anim = 'address'; m.animT = t;
   const g = golferById(s, m.ref)!;
-  const prep = (b.lie === Surf.Green ? 9 : 11) * (1.25 - g.personality.patience * 0.4) * (f.tournament ? 1.3 : 1);
+  const prep = (b.lie === Surf.Green ? 9 : 12) * (1.25 - g.personality.patience * 0.4) * (f.tournament ? 1.3 : 1);
   f.shot = { member: pick, start: t, phase: 'address', addressEnd: t + prep, swingEnd: 0 };
 }
 
