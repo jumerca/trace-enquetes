@@ -42,7 +42,7 @@ export interface Agent {
   vehicle?: number;
   flight?: number;
   group?: number;
-  plan?: { practice: boolean; putting: boolean; bar: boolean; shop: boolean; rental: boolean; restaurant: boolean };
+  plan?: { practice: boolean; putting: boolean; bar: boolean; shop: boolean; rental: boolean; restaurant: boolean; cart?: boolean; holes?: number };
   spent: number; wait: number; arrived: number;
   bay?: number; seat?: number; task?: number;
   mood?: string;
@@ -53,7 +53,7 @@ export interface Vehicle {
   x: number; z: number; yaw: number; color: string;
   path: P2[] | null; pathI: number; speed: number;
   state: 'parked' | 'driving' | 'working' | 'gone';
-  spot?: number; driver?: number; group?: number;
+  spot?: number; driver?: number; group?: number; flight?: number;
   /** pour les machines : état mécanique 0..100 */
   wear?: number;
 }
@@ -69,6 +69,8 @@ export interface Flight {
   shots: Shot[];
   tournament?: number;
   pace: number;
+  /** voiturettes louées par la partie */
+  carts?: number[];
 }
 
 export interface Weather {
@@ -98,7 +100,7 @@ export interface Tournament {
 export interface Message { id: number; day: number; min: number; kind: 'info' | 'good' | 'bad' | 'money' | 'sport'; text: string }
 
 export interface Prices {
-  green9: number; green9we: number; membership: number; bucket: number; rental: number; cart: number; lesson: number; bar: number; shop: number; restaurant: number;
+  green9: number; green9we: number; green18?: number; membership: number; bucket: number; rental: number; cart: number; lesson: number; bar: number; shop: number; restaurant: number;
 }
 
 export interface Settings { irrigation: number; maintenance: number; greenSpeed: number; pinChange: boolean; marketing: Record<string, boolean> }

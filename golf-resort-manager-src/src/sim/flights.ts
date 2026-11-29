@@ -7,6 +7,9 @@ import { courseHoles, golferById, agentById, msg } from './state';
 import { newBall, playStroke, applyShot, maxStrokes, ShotEnv, HoleCard } from './golf';
 import { Surf } from './surfaces';
 import { walkTo, moveAlong, postRound, WALK } from './agents';
+import { findPath, vehicleCost } from './nav';
+import { findB, door } from './places';
+import type { Vehicle } from './state';
 import { currentConditions, courseOpen } from './weather';
 import { updateIndex, scoreDifferential } from './golfer';
 import { holeLength } from './course';
@@ -46,6 +49,8 @@ export function updateFlights(s: GameState, dt: number) {
   for (const f of s.flights) {
     const members = f.members.map((id) => agentById(s, id)).filter(Boolean) as Agent[];
     if (!members.length) { f.state = 'done'; continue; }
+    // voiturettes vides qui terminent leur trajet (garage → départ)
+    if (f.carts?.length && !members.some((m) => m.vehicle !== undefined)) { const lead = cartsOf(s, f)[0]; if (lead?.path && lead.pathI < lead.path.length) driveCarts(s, f, members, dt); }
     switch (f.state) {
       case 'queue':
       case 'tee_wait': {
@@ -61,14 +66,18 @@ export function updateFlights(s: GameState, dt: number) {
       }
       case 'play': playUpdate(s, f, members, dt, r, open); break;
       case 'to_next': {
+        if (f.carts?.length && members.some((m) => m.vehicle !== undefined)) {
+          if (driveCarts(s, f, members, dt)) for (const m of members) { m.vehicle = undefined; m.state = 'tee_wait'; m.anim = 'idle'; }
+        }
         if (members.every((m) => m.state === 'tee_wait')) f.state = 'tee_wait';
         break;
       }
     }
   }
   // fin de partie
-  for (const f of s.flights) if (f.state === 'done' && !f.tournament) {
-    for (const id of f.members) { const a = agentById(s, id); if (a && a.state === 'play') postRound(s, a); }
+  for (const f of s.flights) if (f.state === 'done') {
+    releaseCarts(s, f);
+    if (!f.tournament) for (const id of f.members) { const a = agentById(s, id); if (a && a.state === 'play') { a.vehicle = undefined; postRound(s, a); } }
   }
   s.flights = s.flights.filter((f) => !(f.state === 'done' && f.members.every((id) => { const a = agentById(s, id); return !a || a.state === 'gone'; })));
   s.rngState = r.s;
@@ -98,7 +107,7 @@ export function standAt(ball: { x: number; z: number }, pin: P2, putt: boolean):
 function walkMembers(s: GameState, f: Flight, members: Agent[], h: ReturnType<typeof holeAt>, dt: number, skip: number) {
   let moving = false;
   members.forEach((m, i) => {
-    if (i === skip) return;
+    if (i === skip || m.vehicle !== undefined) return;
     const b = f.balls[i];
     if (b.holed) {
       // attend au bord du green
@@ -149,6 +158,7 @@ function playUpdate(s: GameState, f: Flight, members: Agent[], dt: number, r: Rn
     return;
   }
   if (!open) { f.waitTotal += dt; for (const m of members) if (m.anim === 'walk') m.anim = 'idle'; return; }
+  if (f.carts?.length && cartStep(s, f, members, h, dt)) return;
   // marche vers les balles
   const moving = walkMembers(s, f, members, h, dt, -1);
   void moving;
@@ -222,6 +232,7 @@ function finishHole(s: GameState, f: Flight, members: Agent[]) {
   f.balls = [];
   f.state = 'to_next';
   const nh = holeAt(s, f.holeIdx);
+  if (f.carts?.length && cartsToNextTee(s, f, members, nh.tee)) return;
   members.forEach((m, i) => { walkTo(s, m, [nh.tee[0] - 4 + i * 1.5, nh.tee[1] - 4], 'tee_wait'); });
 }
 
@@ -239,4 +250,87 @@ function finishRound(s: GameState, f: Flight, members: Agent[]) {
     const s18 = f.holes === 9 ? score * 2 : score;
     updateIndex(g, scoreDifferential(s18, rating.cr, rating.slope));
   });
+}
+
+// ---------------------------------------------------------------- voiturettes de location
+const cartsOf = (s: GameState, f: Flight) => (f.carts ?? []).map((id) => s.vehicles.find((v) => v.id === id)).filter(Boolean) as Vehicle[];
+
+/** place les joueurs assis dans leur voiturette (deux par voiturette) */
+function seat(s: GameState, f: Flight, members: Agent[]) {
+  const cs = cartsOf(s, f);
+  members.forEach((m, i) => {
+    const c = cs[Math.floor(i / 2)] ?? cs[0];
+    if (!c || m.vehicle === undefined) return;
+    const side = i % 2 ? -0.42 : 0.42;
+    m.x = c.x + Math.cos(c.yaw) * side - Math.sin(c.yaw) * 0.1; m.z = c.z - Math.sin(c.yaw) * side - Math.cos(c.yaw) * 0.1; m.yaw = c.yaw; m.anim = 'ride';
+  });
+}
+
+/** fait rouler le convoi ; renvoie true à l'arrivée */
+function driveCarts(s: GameState, f: Flight, members: Agent[], dt: number) {
+  const cs = cartsOf(s, f);
+  if (!cs.length) return true;
+  const lead = cs[0];
+  const done = moveAlong(lead, dt);
+  // les autres voiturettes suivent à 3,5 m
+  cs.slice(1).forEach((c, k) => { c.yaw = lead.yaw; c.x = lead.x - Math.sin(lead.yaw) * 3.5 * (k + 1); c.z = lead.z - Math.cos(lead.yaw) * 3.5 * (k + 1); });
+  seat(s, f, members);
+  return done;
+}
+
+function goCarts(s: GameState, f: Flight, to: P2) {
+  const lead = cartsOf(s, f)[0];
+  if (!lead) return;
+  lead.path = findPath(s.world, [lead.x, lead.z], to, vehicleCost) ?? [to]; lead.pathI = 0; lead.speed = 5.2; lead.state = 'driving';
+}
+
+/** sur le trou : on roule vers la prochaine balle à jouer quand elle est loin, sinon on marche */
+function cartStep(s: GameState, f: Flight, members: Agent[], h: ReturnType<typeof holeAt>, dt: number): boolean {
+  const lead = cartsOf(s, f)[0];
+  if (!lead) return false;
+  const riding = members.some((m) => m.vehicle !== undefined);
+  if (riding) {
+    if (driveCarts(s, f, members, dt)) for (const m of members) { m.vehicle = undefined; m.anim = 'idle'; }
+    return true;
+  }
+  // prochaine balle à jouer : la plus éloignée du drapeau
+  let far = -1, target: P2 | null = null;
+  for (const b of f.balls) { if (b.holed || b.fromTee) continue; const d = Math.hypot(h.pin[0] - b.x, h.pin[1] - b.z); if (d > far) { far = d; target = [b.x, b.z]; } }
+  if (!target) return false;
+  const onGreen = f.balls.every((b) => b.holed || b.lie === Surf.Green || Math.hypot(h.pin[0] - b.x, h.pin[1] - b.z) < h.greenR + 6);
+  let P: P2;
+  if (onGreen) { const dx = h.tee[0] - h.green[0], dz = h.tee[1] - h.green[1], L = Math.hypot(dx, dz) || 1; P = [h.green[0] + (dx / L) * (h.greenR + 9) + (dz / L) * 8, h.green[1] + (dz / L) * (h.greenR + 9) - (dx / L) * 8]; }
+  else { const dx = h.pin[0] - target[0], dz = h.pin[1] - target[1], L = Math.hypot(dx, dz) || 1; P = [target[0] - (dz / L) * 9, target[1] + (dx / L) * 9]; }
+  if (Math.hypot(lead.x - P[0], lead.z - P[1]) < 30) return false;
+  // tout le monde remonte en voiturette puis le convoi part
+  let aboard = true;
+  members.forEach((m) => {
+    if (Math.hypot(m.x - lead.x, m.z - lead.z) > 2.2) { aboard = false; stepTo(s, m, [lead.x, lead.z], dt); }
+  });
+  if (!aboard) return true;
+  for (const m of members) { m.vehicle = lead.id; m.path = null; }
+  goCarts(s, f, P);
+  return true;
+}
+
+/** au trou suivant en voiturette */
+export function cartsToNextTee(s: GameState, f: Flight, members: Agent[], tee: P2) {
+  const lead = cartsOf(s, f)[0];
+  if (!lead) return false;
+  for (const m of members) { m.vehicle = lead.id; m.state = 'play'; m.path = null; }
+  goCarts(s, f, [tee[0] + 7, tee[1] + 5]);
+  return true;
+}
+
+/** fin de partie : les voiturettes rentrent seules au garage */
+function releaseCarts(s: GameState, f: Flight) {
+  if (!f.carts?.length) return;
+  const cb = findB(s, 'cartbarn');
+  for (const c of cartsOf(s, f)) {
+    c.flight = undefined;
+    const to = cb ? door(cb) : [c.x, c.z] as P2;
+    c.path = findPath(s.world, [c.x, c.z], to, vehicleCost) ?? [to]; c.pathI = 0; c.speed = 6; c.state = 'driving';
+  }
+  for (const id of f.members) { const a = agentById(s, id); if (a) a.vehicle = undefined; }
+  f.carts = [];
 }

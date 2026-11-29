@@ -40,6 +40,20 @@ function mowerGeo() {
     wheel(-0.55, -0.55, 0.36, 0.3), wheel(0.55, -0.55, 0.36, 0.3), wheel(-0.5, 0.45, 0.25, 0.2), wheel(0.5, 0.45, 0.25, 0.2),
   ])!;
 }
+function cartGeo() {
+  const posts: THREE.BufferGeometry[] = [];
+  for (const [x, z] of [[-0.62, 0.55], [0.62, 0.55], [-0.62, -0.95], [0.62, -0.95]]) posts.push(paint(new THREE.CylinderGeometry(0.03, 0.03, 1.15, 4).translate(x, 1.45, z), '#2B2B2B'));
+  return mergeGeometries([
+    paint(new THREE.BoxGeometry(1.25, 0.42, 2.4).translate(0, 0.5, 0), '#FFFFFF'),
+    paint(new THREE.BoxGeometry(1.15, 0.12, 0.7).translate(0, 0.82, -0.2), '#2E3A33'),
+    paint(new THREE.BoxGeometry(1.15, 0.45, 0.1).translate(0, 1.05, -0.55), '#2E3A33'),
+    paint(new THREE.BoxGeometry(1.2, 0.5, 0.06).translate(0, 1.2, 0.62).rotateX(-0.25), '#9FB7C2'),
+    paint(new THREE.BoxGeometry(1.4, 0.08, 2.1).translate(0, 2.05, -0.2), '#FFFFFF'),
+    paint(new THREE.CylinderGeometry(0.16, 0.15, 0.85, 8).translate(0, 1.0, -1.05).rotateX(0.2), '#173D4A'),
+    ...posts,
+    wheel(-0.6, 0.8, 0.22, 0.18), wheel(0.6, 0.8, 0.22, 0.18), wheel(-0.6, -0.8, 0.22, 0.18), wheel(0.6, -0.8, 0.22, 0.18),
+  ])!;
+}
 function pickerGeo() {
   const cage: THREE.BufferGeometry[] = [];
   for (let k = 0; k < 5; k++) cage.push(paint(new THREE.BoxGeometry(0.05, 1.1, 1.3).translate(-0.6 + k * 0.3, 1.35, 0), '#2B2B2B'));
@@ -57,6 +71,7 @@ export class DynamicView {
   private cars: THREE.InstancedMesh;
   private mowers: THREE.InstancedMesh;
   private pickers: THREE.InstancedMesh;
+  private carts: THREE.InstancedMesh;
   private flags: THREE.Group = new THREE.Group();
   private flagCloth: THREE.Mesh[] = [];
   private tees: THREE.InstancedMesh;
@@ -73,10 +88,11 @@ export class DynamicView {
     this.cars = new THREE.InstancedMesh(carGeo(), mat, 140);
     this.mowers = new THREE.InstancedMesh(mowerGeo(), mat, 12);
     this.pickers = new THREE.InstancedMesh(pickerGeo(), mat, 4);
+    this.carts = new THREE.InstancedMesh(cartGeo(), mat, 40);
     const ballGeo = new THREE.SphereGeometry(0.11, 8, 6);
     this.balls = new THREE.InstancedMesh(ballGeo, new THREE.MeshBasicMaterial({ color: '#FFFFFF' }), 400);
     this.tees = new THREE.InstancedMesh(new THREE.SphereGeometry(0.22, 8, 6), new THREE.MeshLambertMaterial({ color: '#FFFFFF' }), 160);
-    for (const m of [this.cars, this.mowers, this.pickers, this.balls, this.tees]) { m.count = 0; m.frustumCulled = false; m.castShadow = shadows && m !== this.balls; this.group.add(m); m.instanceMatrix.setUsage(THREE.DynamicDrawUsage); }
+    for (const m of [this.cars, this.mowers, this.pickers, this.carts, this.balls, this.tees]) { m.count = 0; m.frustumCulled = false; m.castShadow = shadows && m !== this.balls; this.group.add(m); m.instanceMatrix.setUsage(THREE.DynamicDrawUsage); }
     this.group.add(this.flags);
   }
 
@@ -134,7 +150,7 @@ export class DynamicView {
       pos.needsUpdate = true;
     }
     // véhicules
-    let nc = 0, nm = 0, np = 0;
+    let nc = 0, nm = 0, np = 0, nk = 0;
     this.shownVehicles = [];
     for (const veh of s.vehicles) {
       const y = heightAt(s.world, veh.x, veh.z);
@@ -143,10 +159,11 @@ export class DynamicView {
       this.shownVehicles.push({ id: veh.id, x: veh.x, y: y + 1, z: veh.z });
       if (veh.kind === 'car' && nc < 140) { this.cars.setMatrixAt(nc, m); this.cars.setColorAt(nc, c.set(veh.color)); nc++; }
       else if ((veh.kind === 'mower' || veh.kind === 'greensmower') && nm < 12) { this.mowers.setMatrixAt(nm, m); this.mowers.setColorAt(nm, c.set(veh.color)); nm++; }
+      else if (veh.kind === 'cart' && nk < 40) { this.carts.setMatrixAt(nk, m); this.carts.setColorAt(nk, c.set(veh.color)); nk++; }
       else if (veh.kind === 'picker' && np < 4) { this.pickers.setMatrixAt(np, m); this.pickers.setColorAt(np, c.set(veh.color)); np++; }
     }
-    this.cars.count = nc; this.mowers.count = nm; this.pickers.count = np;
-    for (const mm of [this.cars, this.mowers, this.pickers]) { mm.instanceMatrix.needsUpdate = true; if (mm.instanceColor) mm.instanceColor.needsUpdate = true; }
+    this.cars.count = nc; this.mowers.count = nm; this.pickers.count = np; this.carts.count = nk;
+    for (const mm of [this.cars, this.mowers, this.pickers, this.carts]) { mm.instanceMatrix.needsUpdate = true; if (mm.instanceColor) mm.instanceColor.needsUpdate = true; }
     // repères de départ (blancs/jaunes/rouges)
     let nt = 0;
     const tc = ['#F5F7F2', '#F2C14E', '#E25B4F'];

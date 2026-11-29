@@ -86,7 +86,8 @@ export function expectedVisitors(s: GameState, w: Weather) {
   const sales = s.staff.filter((x) => x.role === 'sales').reduce((a, x) => a + 0.04 + x.skill / 1500, 0);
   const condF = 0.65 + avgCondition(s) / 230;
   const satF = 0.75 + s.satisfaction / 200;
-  return 31 * env.economy.demand * seasonF * WEATHER_DEMAND[w.kind] * priceF * repF * weekendF * (mk + sales) * condF * satF;
+  const holesF = courseHolesCount(s) >= 18 ? 1.35 : 1;
+  return holesF * 31 * env.economy.demand * seasonF * WEATHER_DEMAND[w.kind] * priceF * repF * weekendF * (mk + sales) * condF * satF;
 }
 
 /** créneaux de départ disponibles (toutes les 8 minutes du premier départ à 3 h avant le coucher du soleil) */
@@ -191,3 +192,5 @@ export function checkBankruptcy(s: GameState) {
     if (s.bankruptDays >= 45) s.gameOver = 'Liquidation judiciaire : la trésorerie est restée sous le découvert autorisé pendant 45 jours.';
   } else s.bankruptDays = 0;
 }
+
+const courseHolesCount = (s: GameState) => s.courses[0]?.holes.length ?? 9;

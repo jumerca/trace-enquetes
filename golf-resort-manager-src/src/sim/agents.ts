@@ -4,7 +4,7 @@ import { Rng, clamp } from '../core/rng';
 import type { P2 } from './course';
 import { courseHoles, golferById, nextId, msg } from './state';
 import type { Agent, GameState, Vehicle, Flight } from './state';
-import { findPath } from './nav';
+import { findPath, vehicleCost } from './nav';
 import { door, parkingSpots, practiceBays, terraceSeats, puttingSpots, findB, porch, AXES } from './places';
 import { earn, avgCondition, refPrice, expectedVisitors } from './economy';
 import { isWeekend } from './calendar';
@@ -150,6 +150,7 @@ export function spawnGroup(s: GameState, group: number[]) {
       plan: {
         practice: !!pr && r.chance(g.habits.practice), putting: !!pt && r.chance(0.5), bar: r.chance(g.habits.bar * (s.prices.bar > 1.3 ? 0.6 : 1)),
         shop: !!findB(s, 'proshop') && r.chance(g.habits.shop), rental: r.chance(seg.rental), restaurant: !!findB(s, 'brasserie') && r.chance(0.35),
+        cart: !!findB(s, 'cartbarn') && r.chance(g.age > 62 ? 0.6 : g.segment === 'business' || g.segment === 'premium' || g.segment === 'international' ? 0.5 : 0.3),
       },
     };
     s.agents.push(a);
@@ -158,7 +159,9 @@ export function spawnGroup(s: GameState, group: number[]) {
   // un groupe partage les mêmes envies d'échauffement
   const members = s.agents.filter((a) => a.group === gid);
   const lead = members[0].plan!;
-  for (const m of members) { m.plan!.practice = lead.practice; m.plan!.putting = lead.putting; }
+  const nh = courseHoles(s).length;
+  lead.holes = nh >= 18 && r.chance(golfers[0].member ? 0.5 : 0.62) ? 18 : 9;
+  for (const m of members) { m.plan!.practice = lead.practice; m.plan!.putting = lead.putting; m.plan!.holes = lead.holes; m.plan!.cart = m.plan!.cart || lead.cart; }
   s.today.visitors += golfers.length;
   s.today.members += golfers.filter((g) => g.member).length;
   done();
@@ -166,11 +169,21 @@ export function spawnGroup(s: GameState, group: number[]) {
 
 export function updateVehicles(s: GameState, dt: number) {
   for (const v of s.vehicles) {
+    if (v.kind === 'cart' && v.state === 'driving' && v.flight === undefined) { if (moveAlong(v, dt)) v.state = 'gone'; continue; }
     if (v.state !== 'driving' || v.kind !== 'car') continue;
     // ralentit dans le parking
     const end = v.path ? v.path[v.path.length - 1] : null;
     const near = end ? Math.hypot(end[0] - v.x, end[1] - v.z) : 0;
     v.speed = near < 30 ? 3.5 : CAR;
+    // file de circulation : une voiture s'arrête derrière celle qui la précède
+    const fx = Math.sin(v.yaw), fz = Math.cos(v.yaw);
+    let blocked = false;
+    for (const o of s.vehicles) {
+      if (o === v || o.kind !== 'car' || o.state === 'gone') continue;
+      const dx = o.x - v.x, dz = o.z - v.z, ahead = dx * fx + dz * fz, lat = Math.abs(-dx * fz + dz * fx);
+      if (ahead > 0.5 && ahead < 8 && lat < 2.2 && o.state === 'driving' && Math.cos(o.yaw - v.yaw) > 0.3 && near > 6) { blocked = true; break; }
+    }
+    if (blocked) continue;
     if (moveAlong(v, dt)) {
       if (v.spot !== undefined && s.agents.some((a) => a.vehicle === v.id && a.state === 'car')) {
         v.state = 'parked';
@@ -245,7 +258,7 @@ function onArrive(s: GameState, a: Agent, g: Golfer) {
       a.wait += Math.max(0, a.timer - 90);
       a.anim = 'hidden';
       // paiement
-      if (!g.member) { const fee = isWeekend(s.time.day) ? s.prices.green9we : s.prices.green9; earn(s, 'greenfees', fee); a.spent += fee; }
+      if (!g.member) { const we = isWeekend(s.time.day); const fee = a.plan?.holes === 18 ? (s.prices.green18 ?? Math.round(s.prices.green9 * 1.7)) * (we ? 1.2 : 1) : we ? s.prices.green9we : s.prices.green9; earn(s, 'greenfees', fee); a.spent += fee; }
       if (a.plan!.rental) { earn(s, 'rental', s.prices.rental); a.spent += s.prices.rental; }
       break;
     }
@@ -319,10 +332,11 @@ function joinStart(s: GameState, a: Agent) {
   if (!f) {
     const mates = s.agents.filter((m) => m.group === a.group && m.kind === 'golfer');
     f = {
-      id: nextId(s), members: mates.map((m) => m.id), golfers: mates.map((m) => m.ref), holeIdx: 0, holes: holes.length, state: 'queue', balls: [], cards: mates.map(() => []),
+      id: nextId(s), members: mates.map((m) => m.id), golfers: mates.map((m) => m.ref), holeIdx: 0, holes: Math.min(holes.length, mates[0].plan?.holes === 18 ? 18 : 9), state: 'queue', balls: [], cards: mates.map(() => []),
       queued: s.time.sec, startedAt: 0, waitSince: s.time.sec, waitTotal: 0, shot: null, shots: [], pace: 1,
     };
     for (const m of mates) m.flight = f.id;
+    if (mates.some((m) => m.plan?.cart)) rentCarts(s, f, h.tee);
     s.flights.push(f);
   }
 }
@@ -439,3 +453,51 @@ function reviewText(sat: number, best: string, worst: string, wv: number) {
 export function porchPos(s: GameState): P2 | null { const ch = findB(s, 'clubhouse'); return ch ? porch(ch) : null; }
 
 export type { Flight };
+
+/** évitement local : les piétons qui se croisent s'écartent au lieu de se traverser */
+export function separatePedestrians(s: GameState, dt: number) {
+  const grid = new Map<number, Agent[]>();
+  const key = (x: number, z: number) => Math.floor(x / 2) * 4096 + Math.floor(z / 2);
+  const movers: Agent[] = [];
+  for (const a of s.agents) {
+    if (a.anim === 'hidden' || a.vehicle !== undefined || a.anim === 'ride' || a.anim === 'sit') continue;
+    const k = key(a.x, a.z);
+    (grid.get(k) ?? grid.set(k, []).get(k)!).push(a);
+    if (a.anim === 'walk') movers.push(a);
+  }
+  for (const a of movers) {
+    let px = 0, pz = 0;
+    for (let dz = -1; dz <= 1; dz++) for (let dx = -1; dx <= 1; dx++) {
+      const cell = grid.get(key(a.x + dx * 2, a.z + dz * 2)); if (!cell) continue;
+      for (const o of cell) {
+        if (o === a) continue;
+        const ex = a.x - o.x, ez = a.z - o.z, d = Math.hypot(ex, ez);
+        if (d > 0.01 && d < 0.85) { const f = (0.85 - d) / d; px += ex * f; pz += ez * f; }
+      }
+    }
+    if (px || pz) {
+      const m = Math.min(1, dt * 2.5);
+      const nx = a.x + px * m, nz = a.z + pz * m;
+      const i = Math.floor(nx / 4), j = Math.floor(nz / 4);
+      if (i >= 0 && j >= 0 && i < 384 && j < 384 && s.world.occ[j * 384 + i] < 0 && s.world.water[j * 384 + i] < -9000) { a.x = nx; a.z = nz; }
+    }
+  }
+}
+
+/** location de voiturettes au garage : une pour deux joueurs, conduites jusqu'au départ du trou n°1 */
+export function rentCarts(s: GameState, f: Flight, tee: P2) {
+  const cb = findB(s, 'cartbarn');
+  if (!cb) return;
+  const cap = cb.level === 2 ? 16 : 8;
+  const inUse = s.vehicles.filter((v) => v.kind === 'cart').length;
+  const need = Math.ceil(f.members.length / 2);
+  if (inUse + need > cap) return;
+  const d = door(cb);
+  f.carts = [];
+  for (let k = 0; k < need; k++) {
+    const to: P2 = [tee[0] + 6 + k * 3, tee[1] + 6];
+    const v: Vehicle = { id: nextId(s), kind: 'cart', x: d[0] + k * 2, z: d[1] + 2, yaw: 0, color: '#F4F4F0', path: findPath(s.world, [d[0], d[1] + 2], to, vehicleCost) ?? [to], pathI: 0, speed: 5, state: 'driving', flight: f.id };
+    s.vehicles.push(v); f.carts.push(v.id);
+    earn(s, 'carts', s.prices.cart);
+  }
+}

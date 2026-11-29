@@ -86,3 +86,15 @@
   Sans aucune décision, le domaine dégage environ 35 000 € par an avant impôt : de quoi financer un investissement par
   saison ou deux. Une mauvaise gestion (sureffectif, constructions excessives, prix dissuasifs) mène toujours à la faillite.
   Simulation reproductible : `BALANCE_YEARS=1 BALANCE_OUT=bal.txt npx vitest run tests/long/balance.test.ts`.
+
+## V0.3 « domaine vivant » (partielle)
+- **Voiturettes de location** (garage à voiturettes) : une pour deux joueurs, conduites jusqu'au départ, trajets de balle en
+  balle au-delà de 30 m, joueurs assis visibles, retour automatique au garage ; recettes « Voiturettes ».
+- **Évitement** : les piétons s'écartent au lieu de se traverser ; les voitures font la queue derrière le véhicule qui les précède.
+- **Agrandissement 9 → 18 → 27 → 36 trous** sans recommencer (Parcours › Créateur) : l'architecte étudie un tracé sur une
+  couronne extérieure, chiffre les parcelles (y compris enclavées) et les travaux, puis trace les trous et les chemins.
+  Vérifié sur les six environnements ; coût typique 500 000 à 700 000 €.
+- **Parties de 9 ou 18 trous** au choix des clients, green fee 18 trous réglable, demande accrue pour un 18 trous.
+- Tests : 37 (dont voiturettes, agrandissement par environnement, parties de 18 trous complètes).
+- Reste pour la V0.3 : chemins de voiturettes respectés systématiquement, circulation des véhicules d'entretien entre eux,
+  neige au sol plus détaillée, voiturettes de membres privées.

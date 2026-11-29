@@ -4,7 +4,7 @@ import { clamp, Rng } from '../core/rng';
 import { envById } from '../data/environments';
 import type { GameState } from './state';
 import { msg, courseHoles } from './state';
-import { planDay, spawnGroup, updateVehicles, updateGolferAgent, finalizeVisit, moveAlong } from './agents';
+import { planDay, spawnGroup, updateVehicles, updateGolferAgent, finalizeVisit, moveAlong, separatePedestrians } from './agents';
 import { updateFlights } from './flights';
 import { updateStaff, staffDayClose, refreshCandidates } from './staffsim';
 import { ensureForecast, todayWeather, currentConditions } from './weather';
@@ -117,6 +117,7 @@ export function step(s: GameState, dt: number) {
   updateFlights(s, dt);
   updateStaff(s, dt);
   updateLeaderboard(s);
+  separatePedestrians(s, dt);
   s.agents = s.agents.filter((a) => a.state !== 'gone');
   // humidité du sol et neige (chaque minute de jeu)
   if (Math.floor(s.time.sec / 60) !== Math.floor((s.time.sec - dt) / 60)) weatherMinute(s);

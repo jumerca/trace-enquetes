@@ -21,7 +21,7 @@ const free = (s: GameState) => s.mode === 'sandbox';
 function pay(s: GameState, cat: string, amount: number) { if (!free(s)) spend(s, cat, amount); }
 function canPay(s: GameState, amount: number) { return free(s) || s.cash - amount > -60000; }
 
-export function parcelPrice(s: GameState) { return Math.round(30000 * 0.4096 * envById(s.envId).economy.landPrice / 100) * 100; }
+export function parcelPrice(s: GameState) { return Math.round(12000 * 0.4096 * envById(s.envId).economy.landPrice / 100) * 100; }
 
 // ---------------------------------------------------------------- bâtiments
 export function canPlace(s: GameState, type: BuildingType, x: number, z: number, rot: number, ignore?: number): { ok: boolean; reason: string } {

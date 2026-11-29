@@ -10,6 +10,7 @@ import { courseHoles, golferById } from '../sim/state';
 import { holeLength } from '../sim/course';
 import { analyzeCourse, CourseReport } from '../sim/analysis';
 import { addHole, removeLastHole, autoTrace, removeDogleg } from '../sim/editor';
+import { planExpansion, applyExpansion, ExpansionPlan } from '../sim/expand';
 import { SEGMENTS, fmtHcp, fullName, Segment } from '../sim/golfer';
 import { TOUR_DEFS, requirements, scheduleTournament, sortedEntries, simulateRest, tourDef } from '../sim/tournament';
 import { fmtDate, dateOf, monthName, weekdayName } from '../sim/calendar';
@@ -82,6 +83,7 @@ function Domain({ ctx }: { ctx: Ctx }) {
         <div className="small muted">Prix jugé acceptable par la clientèle actuelle : environ {fmtEur(refPrice(s))} pour 9 trous.</div>
         <Slider label="Green fee 9 trous (semaine)" v={s.prices.green9} min={8} max={250} step={1} fmt={fmtEur} on={(v) => upd('green9', v)} />
         <Slider label="Green fee 9 trous (week-end)" v={s.prices.green9we} min={8} max={300} step={1} fmt={fmtEur} on={(v) => upd('green9we', v)} />
+        {courseHoles(s).length >= 18 && <Slider label="Green fee 18 trous (semaine, +20 % le week-end)" v={s.prices.green18 ?? Math.round(s.prices.green9 * 1.7)} min={15} max={450} step={1} fmt={fmtEur} on={(v) => upd('green18', v)} />}
         <Slider label="Abonnement annuel" v={s.prices.membership} min={200} max={6000} step={20} fmt={fmtEur} on={(v) => upd('membership', v)} />
         <Slider label="Seau de balles au practice" v={s.prices.bucket} min={1} max={15} step={0.5} fmt={fmtEur} on={(v) => upd('bucket', v)} />
         <Slider label="Location de clubs" v={s.prices.rental} min={5} max={60} step={1} fmt={fmtEur} on={(v) => upd('rental', v)} />
@@ -169,6 +171,7 @@ function Course({ ctx }: { ctx: Ctx }) {
         <div className="small muted" style={{ marginTop: 6 }}>Longueur totale {Math.round(holes.reduce((a, h) => a + holeLength(h), 0))} m · par {holes.reduce((a, h) => a + h.par, 0)}{s.rating ? ` · évaluation ${s.rating.cr} / slope ${s.rating.slope}` : ''}</div>
       </div>}
       {tab === 'edit' && <>
+        <Expansion ctx={ctx} />
         <div className="card">
           <h3><Icon n="brush" s={18} />Outils d'architecte</h3>
           <div className="grid2">
@@ -505,5 +508,34 @@ function Settings({ ctx }: { ctx: Ctx }) {
         <div className="muted">V0.1 (cette version) : domaine 3D, parcours et créateur, golfeurs autonomes, moteur de golf, personnel, économie, météo, compétitions de club à nationales, sauvegardes. À venir : V0.3 voiturettes de location et circulation avancée · V0.4 académie, carrières et classements · V0.5 hôtels, villas, spa et séminaires · V0.6 enrichissement graphique · V1.0 douze environnements et carrières longues.</div>
       </div>
     </>
+  );
+}
+
+function Expansion({ ctx }: { ctx: Ctx }) {
+  const { s } = ctx;
+  const [plan, setPlan] = useState<ExpansionPlan | string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const n = courseHoles(s).length;
+  if (n + 9 > 36) return null;
+  const study = () => { setBusy(true); setTimeout(() => { const p = planExpansion(s); setPlan(p); setBusy(false); if (typeof p !== 'string') ctx.eng?.rig.focus(p.holes[4].green[0], p.holes[4].green[1], 900); }, 30); };
+  return (
+    <div className="card">
+      <h3><Icon n="course" s={18} />Agrandir à {n + 9} trous</h3>
+      <div className="small muted">L'architecte cherche le tracé de neuf nouveaux trous autour du domaine, en achetant les parcelles nécessaires. Un 18 trous attire davantage de clients, permet des green fees plus élevés et ouvre les grands tournois.</div>
+      {plan && typeof plan === 'string' && <div className="small" style={{ color: 'var(--danger)', marginTop: 6 }}>{plan}</div>}
+      {plan && typeof plan !== 'string' && <>
+        <div className="stats" style={{ marginTop: 8 }}>
+          <Stat l="Longueur ajoutée" v={`${plan.length} m`} d={`par ${plan.par}`} />
+          <Stat l="Terrain" v={fmtEur(plan.landCost, true)} d={`${plan.parcels.length} parcelles`} />
+          <Stat l="Travaux" v={fmtEur(plan.buildCost, true)} />
+          <Stat l="Total" v={fmtEur(plan.total, true)} k={s.cash < plan.total && s.mode !== 'sandbox' ? 'bad' : ''} />
+        </div>
+        <div className="small muted" style={{ marginTop: 6 }}>Trous : {plan.holes.map((h) => `par ${h.par} (${Math.round(Math.hypot(h.green[0] - h.tee[0], h.green[1] - h.tee[1]))} m)`).join(' · ')}</div>
+      </>}
+      <div style={{ display: 'flex', gap: 6, marginTop: 8, flexWrap: 'wrap' }}>
+        <button className="btn sm ghost" disabled={busy} onClick={study}>{busy ? 'Étude en cours…' : plan ? 'Étudier un autre tracé' : 'Étudier le projet'}</button>
+        {plan && typeof plan !== 'string' && <button className="btn sm" onClick={() => { const e = applyExpansion(s, plan); ctx.toast(e ?? `Le parcours compte désormais ${courseHoles(s).length} trous.`, e ? 'bad' : 'good'); if (!e) setPlan(null); ctx.refresh(); }}>Lancer les travaux · {fmtEur(plan.total, true)}</button>}
+      </div>
+    </div>
   );
 }

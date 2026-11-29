@@ -2,14 +2,25 @@
 import { newGame } from './sim/state';
 import { step } from './sim/tick';
 import { Engine } from './render/engine';
+import { canPlace, placeBuilding } from './sim/editor';
+import { planExpansion, applyExpansion } from './sim/expand';
 const q = new URLSearchParams(location.search);
 const s = newGame({ envId: q.get('env') ?? 'campagne', seed: Number(q.get('seed') ?? 42), name: 'Dev', mode: 'career' });
 const until = Number(q.get('h') ?? 10) * 3600;
+if (q.get('carts')) {
+  const ch = s.buildings[0];
+  for (let r = 40, ok = false; r < 200 && !ok; r += 6) for (let a = 0; a < 6.28 && !ok; a += 0.35) {
+    const x = Math.round((ch.x + Math.cos(a) * r) / 2) * 2, z = Math.round((ch.z + Math.sin(a) * r) / 2) * 2;
+    if (canPlace(s, 'cartbarn', x, z, 0).ok) ok = placeBuilding(s, 'cartbarn', x, z, 0) === null;
+  }
+  if (q.get('expand')) { s.mode = 'sandbox'; const p = planExpansion(s); if (typeof p !== 'string') applyExpansion(s, p); }
+}
 while (s.time.sec < until) step(s, 1);
 const e = new Engine(document.getElementById('c') as HTMLCanvasElement, s, (q.get('q') as 'ultra') ?? 'balanced');
 e.resize();
 const r = e.rig;
 let fx = q.get('x'), fz = q.get('z');
+if (q.get('focuscart')) { const v = s.vehicles.find((x) => x.kind === 'cart' && x.flight !== undefined); if (v) { fx = String(v.x); fz = String(v.z); } }
 if (q.get('golfer')) { const a = s.agents.find((x) => x.state === 'play'); if (a) { fx = String(a.x); fz = String(a.z); } }
 const hub = s.buildings[0];
 r.goal.target.set(fx ? Number(fx) : hub.x, 0, fz ? Number(fz) : hub.z);

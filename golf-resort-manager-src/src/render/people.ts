@@ -152,7 +152,7 @@ export class PeopleView {
     const cols: Record<Part, string> = {} as Record<Part, string>;
     for (const a of s.agents) {
       if (a.anim === 'hidden' || n >= MAX) continue;
-      if (ridersHidden && a.vehicle !== undefined && a.kind === 'golfer') continue;
+      if (ridersHidden && a.vehicle !== undefined && a.kind === 'golfer' && a.anim !== 'ride') continue;
       // apparence
       let skin = '#E8BE98', hair = '#4A3121', shirt = '#F5F7F2', trousers = '#1F2A38', cap = 'none', height = 1.76, bagC = '#173D4A';
       if (a.kind === 'staff') {
@@ -175,7 +175,7 @@ export class PeopleView {
       ph.ph += moved * 3.1; ph.x = a.x; ph.z = a.z;
       const pose = poseFor(a, time, ph.ph);
       const k = (height / 1.76) * this.scale;
-      const y = heightAt(s.world, a.x, a.z);
+      const y = heightAt(s.world, a.x, a.z) + (a.anim === 'ride' ? (a.kind === 'golfer' ? 0.42 : 0.62) : 0);
       this.shown.push({ id: a.id, x: a.x, y: y + 1, z: a.z });
       T.b.compose(T.v.set(a.x, y + (pose.sitting ? 0.06 : 0), a.z), T.q.setFromAxisAngle(new THREE.Vector3(0, 1, 0), a.yaw), T.s.set(k, k, k));
       const hipY = 0.92 + pose.hip;

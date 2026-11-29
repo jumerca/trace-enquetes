@@ -26,14 +26,14 @@ function segDist(p: P2, s: Seg) {
   return Math.hypot(p[0] - s.a[0] - dx * t, p[1] - s.a[1] - dz * t);
 }
 
-function okGround(w: World, p: P2, margin: number) {
+export function okGround(w: World, p: P2, margin: number) {
   if (!inWorld(p[0], p[1])) return false;
   if (!ownedAt(w, p[0], p[1])) return false;
   for (const [a, b] of [[margin, 0], [-margin, 0], [0, margin], [0, -margin]]) if (!ownedAt(w, p[0] + a, p[1] + b)) return false;
   return true;
 }
 
-function dry(w: World, p: P2, r: number) {
+export function dry(w: World, p: P2, r: number) {
   for (let a = 0; a < 6.28; a += 0.8) for (const rr of [0, r * 0.5, r]) if (waterAt(w, p[0] + Math.cos(a) * rr, p[1] + Math.sin(a) * rr) !== NO_WATER) return false;
   return true;
 }
@@ -71,18 +71,18 @@ function scoreHole(w: World, pl: P2[], par: number, segs: Seg[], prev: Seg[], hu
   return score;
 }
 
-function tryLayout(w: World, rng: Rng, start: P2, hub: P2, fixed: Seg[], scale: number, backMax: number): Hole[] | null {
+export function tryLayout(w: World, rng: Rng, start: P2, hub: P2, fixed: Seg[], scale: number, backMax: number, radMul = 1, radii?: number[], sweep = Math.PI * 2 - 1.6): Hole[] | null {
   // tracé en boucle autour du club-house : les greens visent des points cibles répartis sur un anneau
   // la route d'accès et le practice occupent le secteur sud : la boucle part d'un côté et revient de l'autre
   const sign = start[0] >= hub[0] ? 1 : -1;
   const a0 = Math.PI / 2 - sign * 0.75;
   // aller-retour radial : les trous partent vers l'extérieur puis reviennent, en tournant autour du club-house
-  const RAD = [330, 300, 130, 350, 140, 330, 300, 120, 60];
+  const RAD = radii ?? [330, 300, 130, 350, 140, 330, 300, 120, 60];
   const k0 = rng.range(0.9, 1.1);
   const targets: P2[] = PARS.map((_, k) => {
     const f = (k + 1) / PARS.length;
-    const a = a0 - sign * f * (Math.PI * 2 - 1.6);
-    const r = RAD[k] * k0 * (k === PARS.length - 1 ? 1 : 1);
+    const a = a0 - sign * f * sweep;
+    const r = k === PARS.length - 1 ? RAD[k] : RAD[k] * k0 * radMul;
     return [hub[0] + Math.cos(a) * r, hub[1] - 20 + Math.sin(a) * r];
   });
   type Cand = { pl: P2[]; s: number };
