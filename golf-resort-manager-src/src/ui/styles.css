@@ -198,3 +198,7 @@ table.t tr.click { cursor: pointer; } table.t tr.click:hover td { background: #F
   body.has-badge .inspector, body.has-badge .toolbar, body.has-badge .tvbar { bottom: 134px; }
   body.has-badge .version { bottom: 122px; }
 }
+.tuto { position: absolute; left: 0; right: 0; margin: 0 auto; top: 24vh; width: min(430px, calc(100vw - 24px)); background: var(--bg); border-radius: 18px; padding: 18px; box-shadow: 0 20px 60px rgba(0,0,0,.45); z-index: 70; animation: rise .3s both; user-select: text; }
+.tuto h3 { font-size: 20px; color: var(--forest); margin: 4px 0 8px; }
+.tuto p { font-size: 14px; line-height: 1.5; margin: 0 0 14px; color: var(--text); }
+.tuto-hl { outline: 3px solid var(--gold) !important; outline-offset: 3px; border-radius: 14px; box-shadow: 0 0 0 9999px rgba(8,22,16,.45) !important; z-index: 65 !important; }

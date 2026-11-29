@@ -3,7 +3,8 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { GameState } from '../sim/state';
 import { Engine, Pick } from '../render/engine';
-import { step, skipToNextDay } from '../sim/tick';
+import { step } from '../sim/tick';
+import { advanceDays } from '../sim/remote';
 import { fmtDate, fmtTime, sunTimes, season } from '../sim/calendar';
 import { currentConditions, WEATHER_ICON, WEATHER_LABEL, courseOpen } from '../sim/weather';
 import { fmtEur, repLevel } from '../sim/economy';
@@ -16,6 +17,7 @@ import { Inspector } from './Inspector';
 import { Minimap } from './Minimap';
 import { ToolBar, Tool, applyTool, toolGhost } from './tools';
 import { TvOverlay } from './TvOverlay';
+import { Tutorial } from './Tutorial';
 import { NO_WATER, N, CELL } from '../sim/world';
 
 export interface Ctx {
@@ -42,6 +44,8 @@ export function GameScreen({ state, onQuit }: { state: GameState; onQuit: () => 
   const [prefs, setPrefsS] = useState<Prefs>(loadPrefs());
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState('');
+  const [progress, setProgress] = useState(0);
+  const simBusy = useRef(false);
   const lastMsg = useRef(state.messages.length ? state.messages[state.messages.length - 1].id : 0);
   const lastDay = useRef(state.time.day);
   const s = sRef.current;
@@ -88,7 +92,7 @@ export function GameScreen({ state, onQuit }: { state: GameState; onQuit: () => 
       const mul = SPEEDS[speedRef.current];
       let sim = dt * mul;
       const maxStep = mul >= 30 ? 2 : 1;
-      while (sim > 1e-6 && performance.now() - t0 < 14 && !st.gameOver) { const d = Math.min(sim, maxStep); step(st, d); sim -= d; }
+      while (!simBusy.current && sim > 1e-6 && performance.now() - t0 < 14 && !st.gameOver) { const d = Math.min(sim, maxStep); step(st, d); sim -= d; }
       e.frame();
       // sons des coups proches de la caméra
       const cam = e.rig.target;
@@ -162,9 +166,14 @@ export function GameScreen({ state, onQuit }: { state: GameState; onQuit: () => 
     return () => window.removeEventListener('keydown', k);
   }, [panel, setTool, select]);
 
-  const skipDay = () => {
-    setBusy('Simulation de la journée…');
-    setTimeout(() => { skipToNextDay(sRef.current); setBusy(''); refresh(); }, 30);
+  const skipDays = async (days: number) => {
+    if (simBusy.current) return;
+    simBusy.current = true;
+    const label = days === 1 ? 'Simulation de la journée' : `Simulation de ${days} jours`;
+    setBusy(label); setProgress(0);
+    try { await advanceDays(sRef.current, days, setProgress); }
+    catch (e) { toast('Simulation accélérée impossible : ' + (e as Error).message, 'bad'); }
+    simBusy.current = false; setBusy(''); refresh();
   };
 
   const ctx: Ctx = { s, eng: eng.current, refresh, toast, setTool, tool, select, open: setPanel, prefs, setPrefs, quit: async () => { await save(); onQuit(); }, save, follow };
@@ -199,7 +208,8 @@ export function GameScreen({ state, onQuit }: { state: GameState; onQuit: () => 
               {i === 0 ? <Icon n="pause" s={16} /> : i === 5 ? <Icon n="ff" s={15} /> : `×${SPEEDS[i]}`}
             </button>
           ))}
-          <button title="Passer au lendemain (simulation instantanée)" onClick={skipDay}><Icon n="skip" s={15} /></button>
+          <button title="Passer au lendemain (simulation instantanée)" onClick={() => skipDays(1)}><Icon n="skip" s={15} /></button>
+          <button title="Passer une semaine (simulation instantanée)" onClick={() => skipDays(7)} style={{ minWidth: 30 }}>7j</button>
         </div>
       </div>
 
@@ -228,7 +238,8 @@ export function GameScreen({ state, onQuit }: { state: GameState; onQuit: () => 
       <div className="toasts">{toasts.map((t) => <div key={t.id} className={'toast ' + t.k}>{t.t}</div>)}</div>
       <div className="version">GOLF RESORT MANAGER · JLG CREATIVE · V{__APP_VERSION__}</div>
       {loading && <div className="loading"><img src="./icons/logo-dark.svg" alt="" /><div className="bar2"><i style={{ width: '70%' }} /></div>PRÉPARATION DU DOMAINE</div>}
-      {busy && <div className="modal"><div className="box" style={{ textAlign: 'center' }}><h3>{busy}</h3><div className="muted small">Les golfeurs jouent réellement chaque coup en accéléré.</div></div></div>}
+      {busy && <div className="toasts" style={{ top: 70 }}><div className="toast" style={{ display: 'block' }}><b>{busy}… {Math.round(progress * 100)} %</b><div className="bar" style={{ marginTop: 6 }}><i style={{ width: `${progress * 100}%` }} /></div><div className="small" style={{ opacity: 0.75, marginTop: 4 }}>Chaque coup est réellement joué, en arrière-plan.</div></div></div>}
+      {prefs.tutorial && !loading && <Tutorial onDone={() => setPrefs({ ...prefs, tutorial: false })} />}
       {s.gameOver && (
         <div className="modal"><div className="box">
           <h3>Faillite</h3>

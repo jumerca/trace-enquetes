@@ -38,6 +38,7 @@ export default defineConfig({
   base: './',
   define: { __APP_VERSION__: JSON.stringify(pkg.version), __APP_BUILD__: JSON.stringify(BUILD) },
   plugins: [react(), pwa()],
+  worker: { format: 'es' },
   build: {
     outDir: 'dist', target: 'es2020', sourcemap: false, chunkSizeWarningLimit: 1500, assetsInlineLimit: 0,
     rollupOptions: { output: { manualChunks: (id) => (id.includes('node_modules/three') ? 'three' : id.includes('node_modules/react') || id.includes('node_modules/scheduler') ? 'react' : undefined) } },

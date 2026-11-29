@@ -495,6 +495,7 @@ function Settings({ ctx }: { ctx: Ctx }) {
         <div className="row"><span className="grow">Version</span><b>{__APP_VERSION__} ({__APP_BUILD__})</b></div>
         <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
           <button className="btn sm ghost" onClick={() => { ctx.save().then(() => applyUpdate()); }}>Recharger / mettre à jour</button>
+          <button className="btn sm ghost" onClick={() => { setPrefs({ ...prefs, tutorial: true }); ctx.open(null); }}>Revoir le tutoriel</button>
           <button className="btn sm dark" onClick={() => ctx.quit()}><Icon n="logout" s={16} />Sauvegarder et quitter</button>
         </div>
         <div className="small muted" style={{ marginTop: 8 }}>Commandes : glisser pour se déplacer, pincer ou molette pour zoomer, deux doigts ou clic droit pour pivoter et incliner. Clavier : ZQSD/WASD ou flèches, A/E pivoter, R/F incliner, +/− zoom, Espace pause, 1-5 vitesses, Échap fermer.</div>
