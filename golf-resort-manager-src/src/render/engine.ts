@@ -190,6 +190,7 @@ export class Engine {
         }
       } else this.follow = null;
     }
+    this.rig.lift = this.follow || this.rig.dist < 20 ? 1.0 : 0.4;
     this.rig.update(dt);
     this.lighting();
     // textures et maillages à jour

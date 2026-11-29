@@ -40,6 +40,7 @@ if (pose) {
   Object.assign(r, { target: r.goal.target.clone(), dist: r.goal.dist, pitch: r.goal.pitch, yaw: r.goal.yaw });
 }
 const live = q.get('live') === '1';
-function loop() { if (live) step(s, 1 / 60 * 4); e.frame(); n++; if (n === 30) (window as unknown as { ready: boolean }).ready = true; requestAnimationFrame(loop); }
+function loop() { if (live) step(s, 1 / 60 * 4);
+  if (pose === 'walk') { const a = s.agents.find((x) => x.state === 'frozen'); if (a) { a.z += 0.03; } } e.frame(); n++; if (n === 30) (window as unknown as { ready: boolean }).ready = true; requestAnimationFrame(loop); }
 loop();
 (window as unknown as { S: unknown }).S = s;

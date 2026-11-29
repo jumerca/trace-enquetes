@@ -13,6 +13,8 @@ export class CameraRig {
   dist = 520;
   goal = { target: new THREE.Vector3(WORLD / 2, 0, WORLD / 2), yaw: 0.7, pitch: 0.82, dist: 520 };
   mode: CamMode = 'free';
+  /** hauteur visée au-dessus du sol (vues rapprochées des joueurs) */
+  lift = 0;
   groundAt: (x: number, z: number) => number = () => 0;
   onTap: (x: number, y: number) => void = () => undefined;
   onHover: (x: number, y: number) => void = () => undefined;
@@ -139,7 +141,7 @@ export class CameraRig {
     this.yaw += (this.goal.yaw - this.yaw) * k;
     this.pitch += (this.goal.pitch - this.pitch) * k;
     this.dist += (this.goal.dist - this.dist) * k;
-    const gy = this.groundAt(this.target.x, this.target.z);
+    const gy = this.groundAt(this.target.x, this.target.z) + this.lift * Math.max(0, 1 - this.dist / 60);
     this.target.y += (gy - this.target.y) * k;
     if (Math.abs(gy - this.target.y) > 12) this.target.y = gy;
     const cp = Math.cos(this.pitch);
@@ -149,7 +151,7 @@ export class CameraRig {
     if (this.cam.position.y < floor) this.cam.position.y = floor;
     this.cam.lookAt(this.target);
     this.cam.near = Math.max(0.3, this.dist * 0.01);
-    this.cam.far = Math.max(4000, this.dist * 12);
+    this.cam.far = Math.max(12000, this.dist * 12);
     this.cam.updateProjectionMatrix();
   }
 
