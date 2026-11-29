@@ -1,0 +1,228 @@
+// Parties sur le parcours : ordre de jeu (le plus éloigné joue), marche jusqu'aux balles, préparation,
+// swing puis vol réel calculé par le moteur de golf, espacement entre parties, scores et statistiques.
+import { Rng } from '../core/rng';
+import type { P2 } from './course';
+import type { Agent, Flight, GameState } from './state';
+import { courseHoles, golferById, agentById, msg } from './state';
+import { newBall, playStroke, applyShot, maxStrokes, ShotEnv, HoleCard } from './golf';
+import { Surf } from './surfaces';
+import { walkTo, moveAlong, postRound, WALK } from './agents';
+import { currentConditions, courseOpen } from './weather';
+import { updateIndex, scoreDifferential } from './golfer';
+import { holeLength } from './course';
+
+export const now = (s: GameState) => s.time.day * 86400 + s.time.sec;
+/** trou joué à l'index i (une partie de 18 trous sur un 9 trous fait deux tours) */
+export function holeAt(s: GameState, i: number) { const hs = courseHoles(s); return hs[i % hs.length]; }
+
+/** vitesse du green du jour selon l'entretien */
+export function stimpOf(s: GameState, green: number) { return Math.max(6.5, Math.min(s.settings.greenSpeed, 6.2 + green * 0.062)); }
+
+function envFor(s: GameState, f: Flight, rng: Rng): ShotEnv {
+  const h = holeAt(s, f.holeIdx);
+  const c = currentConditions(s);
+  const t = f.tournament ? s.tournaments.find((x) => x.id === f.tournament) : undefined;
+  return { w: s.world, hole: h, wind: c.wind, wet: s.wetness, stimp: stimpOf(s, h.cond.green), pressure: t ? 0.3 + (t.tier === 'national' ? 0.4 : t.tier === 'regional' ? 0.25 : 0.1) : 0, proRules: !!t && t.tier !== 'club', rng };
+}
+
+/** l'aire de départ est-elle libre (partie précédente hors de portée) ? */
+function teeFree(s: GameState, f: Flight) {
+  const h = holeAt(s, f.holeIdx);
+  for (const o of s.flights) {
+    if (o === f || o.holeIdx !== f.holeIdx || o.state !== 'play') continue;
+    if (o.shot && o.balls.some((b) => b.fromTee)) return false;
+    for (const b of o.balls) if (!b.holed && Math.hypot(b.x - h.tee[0], b.z - h.tee[1]) < 230 && b.lie !== Surf.Green) return false;
+    if (o.balls.some((b) => b.fromTee)) return false;
+  }
+  return true;
+}
+
+
+export function updateFlights(s: GameState, dt: number) {
+  const r = new Rng(s.rngState);
+  const t = now(s);
+  const open = courseOpen(s).open;
+  // départs du trou 1 : au moins 8 minutes entre deux parties
+  for (const f of s.flights) {
+    const members = f.members.map((id) => agentById(s, id)).filter(Boolean) as Agent[];
+    if (!members.length) { f.state = 'done'; continue; }
+    switch (f.state) {
+      case 'queue':
+      case 'tee_wait': {
+        const atTee = members.every((m) => m.state === 'tee_wait');
+        if (!atTee) break;
+        f.state = 'tee_wait';
+        const interval = f.tournament ? 9 * 60 : 8 * 60;
+        if (f.holeIdx === 0 && t - s.today.lastStart < interval) { f.waitTotal += dt; break; }
+        if (!open || !teeFree(s, f)) { f.waitTotal += dt; break; }
+        if (f.holeIdx === 0) { s.today.lastStart = t; f.startedAt = t; s.today.rounds += members.length; }
+        startHole(s, f, members);
+        break;
+      }
+      case 'play': playUpdate(s, f, members, dt, r, open); break;
+      case 'to_next': {
+        if (members.every((m) => m.state === 'tee_wait')) f.state = 'tee_wait';
+        break;
+      }
+    }
+  }
+  // fin de partie
+  for (const f of s.flights) if (f.state === 'done' && !f.tournament) {
+    for (const id of f.members) { const a = agentById(s, id); if (a && a.state === 'play') postRound(s, a); }
+  }
+  s.flights = s.flights.filter((f) => !(f.state === 'done' && f.members.every((id) => { const a = agentById(s, id); return !a || a.state === 'gone'; })));
+  s.rngState = r.s;
+
+}
+
+function startHole(s: GameState, f: Flight, members: Agent[]) {
+  const h = holeAt(s, f.holeIdx);
+  f.state = 'play';
+  f.balls = members.map(() => newBall(h));
+  members.forEach((m, i) => {
+    m.state = 'play'; m.anim = 'idle';
+    m.path = null;
+    const off: P2 = [h.tee[0] - 3 + i * 1.6, h.tee[1] - 3];
+    m.x = off[0]; m.z = off[1];
+  });
+}
+
+/** position à l'adresse : le golfeur (droitier) fait face à la balle, la cible sur sa gauche */
+export function standAt(ball: { x: number; z: number }, pin: P2, putt: boolean): [number, number, number] {
+  const dx = pin[0] - ball.x, dz = pin[1] - ball.z, d = Math.hypot(dx, dz) || 1;
+  const ux = dx / d, uz = dz / d;
+  const side = putt ? 0.55 : 0.8;
+  return [ball.x + uz * side, ball.z - ux * side, Math.atan2(-uz, ux)];
+}
+
+function playUpdate(s: GameState, f: Flight, members: Agent[], dt: number, r: Rng, open: boolean) {
+  const t = now(s);
+  const h = holeAt(s, f.holeIdx);
+  // coup en cours
+  if (f.shot) {
+    const sh = f.shot;
+    const m = members[sh.member];
+    if (sh.phase === 'address' && t >= sh.addressEnd) {
+      sh.phase = 'swing';
+      const g = golferById(s, m.ref)!;
+      const env = envFor(s, f, r);
+      const ball = f.balls[sh.member];
+      const shot = playStroke(g, env, ball);
+      sh.shot = shot;
+      m.anim = shot.kind === 'putt' ? 'putt' : shot.kind === 'drive' || shot.kind === 'fairway' ? 'drive' : shot.kind === 'chip' || shot.kind === 'approach' ? 'chip' : shot.kind === 'bunker' ? 'bunker' : 'iron';
+      m.animT = t;
+      sh.swingEnd = t + (shot.kind === 'putt' ? 1.0 : 1.5);
+    } else if (sh.phase === 'swing' && t >= sh.swingEnd) {
+      sh.phase = 'flight'; sh.start = t;
+    } else if (sh.phase === 'flight' && sh.shot && t >= sh.start + sh.shot.duration + 0.6) {
+      const ball = f.balls[sh.member];
+      applyShot(ball, sh.shot);
+      f.shots.push(sh.shot);
+      if (f.shots.length > 60) f.shots.shift();
+      const g = golferById(s, m.ref)!;
+      if (sh.shot.event === 'water' || sh.shot.event === 'ob' || sh.shot.event === 'lost') g.confidence = Math.max(10, g.confidence - 6 * (1.2 - g.attrs.mental / 100));
+      const pro = !!f.tournament;
+      if (ball.strokes >= maxStrokes(h.par, pro) && !ball.holed) { ball.holed = true; ball.strokes = maxStrokes(h.par, pro); }
+      m.anim = 'idle';
+      f.shot = null;
+    }
+    // pendant le coup, les autres restent immobiles
+    return;
+  }
+  if (!open) { f.waitTotal += dt; for (const m of members) if (m.anim === 'walk') m.anim = 'idle'; return; }
+  // marche vers les balles
+  let moving = false;
+  members.forEach((m, i) => {
+    const b = f.balls[i];
+    if (b.holed) {
+      // attend au bord du green
+      const gx = h.green[0] + Math.cos(i * 1.9 + 1) * (h.greenR + 2.5), gz = h.green[1] + Math.sin(i * 1.9 + 1) * (h.greenR + 2.5);
+      if (Math.hypot(m.x - gx, m.z - gz) > 1 && f.balls.some((x) => !x.holed)) { if (stepTo(s, m, [gx, gz], dt)) moving = true; }
+      return;
+    }
+    const [sx, sz] = standAt(b, h.pin, b.lie === Surf.Green);
+    if (Math.hypot(m.x - sx, m.z - sz) > 0.6) { if (stepTo(s, m, [sx, sz], dt)) moving = true; }
+    else { m.anim = 'idle'; }
+  });
+  if (moving) return;
+  // tous à leur balle : celui qui est le plus loin du trou joue
+  let pick = -1, far = -1;
+  f.balls.forEach((b, i) => {
+    if (b.holed) return;
+    const d = b.fromTee ? 1000 - i : Math.hypot(h.pin[0] - b.x, h.pin[1] - b.z);
+    if (d > far) { far = d; pick = i; }
+  });
+  if (pick < 0) { finishHole(s, f, members); return; }
+  const m = members[pick], b = f.balls[pick];
+  const [sx, sz, yaw] = standAt(b, h.pin, b.lie === Surf.Green);
+  m.x = sx; m.z = sz; m.yaw = yaw; m.anim = 'address'; m.animT = t;
+  const g = golferById(s, m.ref)!;
+  const prep = (b.lie === Surf.Green ? 9 : 11) * (1.25 - g.personality.patience * 0.4) * (f.tournament ? 1.3 : 1);
+  f.shot = { member: pick, start: t, phase: 'address', addressEnd: t + prep, swingEnd: 0 };
+}
+
+/** petit pas vers une cible en ligne droite (le parcours est ouvert), A* si obstacle */
+function stepTo(s: GameState, m: Agent, to: P2, dt: number) {
+  if (!m.path || m.pathI >= m.path.length || Math.hypot(m.path[m.path.length - 1][0] - to[0], m.path[m.path.length - 1][1] - to[1]) > 1) {
+    m.path = [to]; m.pathI = 0; m.speed = WALK * 1.05;
+    // contourne l'eau
+    const L = Math.hypot(to[0] - m.x, to[1] - m.z);
+    for (let d = 2; d < L; d += 3) {
+      const x = m.x + ((to[0] - m.x) * d) / L, z = m.z + ((to[1] - m.z) * d) / L;
+      const k = Math.floor(z / 4) * 384 + Math.floor(x / 4);
+      if (s.world.water[k] > -9000 || s.world.occ[k] >= 0) { walkTo(s, m, to, 'play'); m.state = 'play'; break; }
+    }
+  }
+  m.anim = 'walk';
+  const arrived = moveAlong(m, dt);
+  if (arrived) { m.anim = 'idle'; m.path = null; }
+  return !arrived;
+}
+
+function finishHole(s: GameState, f: Flight, members: Agent[]) {
+  const h = holeAt(s, f.holeIdx);
+  const st = (s.holeStats[h.id] ??= { played: 0, strokes: 0, birdies: 0, pars: 0, bogeys: 0, worse: 0 });
+  members.forEach((m, i) => {
+    const b = f.balls[i];
+    const card: HoleCard = { strokes: b.strokes, putts: b.putts, fir: null, gir: false, penalties: b.penalties };
+    f.cards[i].push(card);
+    st.played++; st.strokes += b.strokes;
+    const d = b.strokes - h.par;
+    if (d < 0) st.birdies++; else if (d === 0) st.pars++; else if (d === 1) st.bogeys++; else st.worse++;
+    const g = golferById(s, m.ref)!;
+    g.confidence = Math.max(5, Math.min(95, g.confidence + (d < 0 ? 5 : d === 0 ? 1.5 : d >= 2 ? -4 : -1) * (1.3 - g.attrs.mental / 120)));
+    g.fatigue = Math.min(100, g.fatigue + (holeLength(h) / 400) * 6 * (1.3 - g.attrs.stamina / 100));
+    if (d <= -2 && !f.tournament) msg(s, 'sport', `${g.first} ${g.last} réussit un ${d === -2 ? 'eagle' : 'albatros'} au trou n°${h.number} !`);
+    if (b.strokes === 1) msg(s, 'sport', `Trou en un ! ${g.first} ${g.last} au trou n°${h.number}.`);
+  });
+  // usure du parcours
+  h.cond.green = Math.max(0, h.cond.green - 0.05 * members.length);
+  h.cond.fairway = Math.max(0, h.cond.fairway - 0.03 * members.length);
+  h.cond.bunker = Math.max(0, h.cond.bunker - 0.06 * members.length);
+  if (f.holeIdx + 1 >= f.holes) {
+    f.state = 'done';
+    finishRound(s, f, members);
+    return;
+  }
+  f.holeIdx++;
+  f.balls = [];
+  f.state = 'to_next';
+  const nh = holeAt(s, f.holeIdx);
+  members.forEach((m, i) => { walkTo(s, m, [nh.tee[0] - 4 + i * 1.5, nh.tee[1] - 4], 'tee_wait'); });
+}
+
+function finishRound(s: GameState, f: Flight, members: Agent[]) {
+  let par = 0; for (let i = 0; i < f.holes; i++) par += holeAt(s, i).par;
+  const rating = s.rating ?? { cr: par * 2 - 1, slope: 113 };
+  members.forEach((m, i) => {
+    const g = golferById(s, m.ref)!;
+    const score = f.cards[i].reduce((a, c) => a + c.strokes, 0);
+    g.history.rounds++; g.history.holes += f.holes;
+    g.history.last.unshift({ day: s.time.day, score, par, holes: f.holes });
+    if (g.history.last.length > 12) g.history.last.pop();
+    if (f.holes === 9) { g.history.best9 = g.history.best9 === null ? score : Math.min(g.history.best9, score); }
+    else g.history.best18 = g.history.best18 === null ? score : Math.min(g.history.best18, score);
+    const s18 = f.holes === 9 ? score * 2 : score;
+    updateIndex(g, scoreDifferential(s18, rating.cr, rating.slope));
+  });
+}

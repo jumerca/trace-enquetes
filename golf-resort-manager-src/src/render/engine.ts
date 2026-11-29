@@ -1,0 +1,415 @@
+// Moteur de rendu 3D (Three.js / WebGL) à caméra isométrique orientable : terrain, eau, végétation, architecture,
+// personnages, véhicules, balles ; cycle jour / nuit, ciel, brouillard, pluie, neige ; sélection et outils.
+import * as THREE from 'three';
+import type { GameState, Building } from '../sim/state';
+import { heightAt, WORLD, PARCEL, CELL, PN } from '../sim/world';
+import { TerrainView } from './terrain';
+import { VegetationView } from './vegetation';
+import { buildingModel, rangeDecor, baseHeight } from './buildings3d';
+import { PeopleView } from './people';
+import { DynamicView } from './dynamic';
+import { CameraRig, CamMode } from './camera';
+import { sunTimes } from '../sim/calendar';
+import { currentConditions } from '../sim/weather';
+import { envById } from '../data/environments';
+import { now, holeAt } from '../sim/flights';
+import { agentById } from '../sim/state';
+
+export type Quality = 'eco' | 'balanced' | 'ultra';
+
+export interface Pick { kind: 'agent' | 'building' | 'vehicle' | 'ground'; id?: number; x: number; z: number }
+
+export class Engine {
+  renderer: THREE.WebGLRenderer;
+  scene = new THREE.Scene();
+  rig: CameraRig;
+  terrain!: TerrainView;
+  veg!: VegetationView;
+  people: PeopleView;
+  dyn: DynamicView;
+  private sun = new THREE.DirectionalLight('#FFF4E0', 2.6);
+  private hemi = new THREE.HemisphereLight('#CFE8FF', '#5A6B3A', 1.1);
+  private sky: THREE.Mesh;
+  private skyMat: THREE.ShaderMaterial;
+  private bGroup = new THREE.Group();
+  private bMeshes = new Map<number, { key: string; obj: THREE.Group }>();
+  private glassMat = new THREE.MeshLambertMaterial({ color: '#3B5566', emissive: '#FFC870', emissiveIntensity: 0 });
+  private bMat = new THREE.MeshLambertMaterial({ vertexColors: true });
+  private rain: THREE.LineSegments;
+  private snow: THREE.Points;
+  private ghost: THREE.Mesh;
+  private brush: THREE.Mesh;
+  private parcels: THREE.LineSegments | null = null;
+  private selRing: THREE.Mesh;
+  private s: GameState;
+  private clock = new THREE.Clock();
+  private realT = 0;
+  quality: Quality;
+  follow: { kind: 'agent' | 'flight'; id: number } | null = null;
+  selected: { kind: 'agent' | 'building' | 'vehicle'; id: number } | null = null;
+  fps = 60;
+  private fpsAcc = 0; private fpsN = 0;
+  private envId: string;
+  private lastTex = { day: -1, rev: -1, snow: 0 };
+
+  constructor(private canvas: HTMLCanvasElement, s: GameState, quality: Quality) {
+    this.s = s; this.quality = quality; this.envId = s.envId;
+    this.renderer = new THREE.WebGLRenderer({ canvas, antialias: quality !== 'eco', powerPreference: 'high-performance', preserveDrawingBuffer: false });
+    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, quality === 'ultra' ? 2 : quality === 'balanced' ? 1.5 : 1));
+    this.renderer.outputColorSpace = THREE.SRGBColorSpace;
+    this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    this.renderer.toneMappingExposure = 1.05;
+    this.renderer.shadowMap.enabled = quality !== 'eco';
+    this.renderer.shadowMap.type = quality === 'ultra' ? THREE.PCFSoftShadowMap : THREE.PCFShadowMap;
+    this.rig = new CameraRig(canvas);
+    this.rig.groundAt = (x, z) => heightAt(this.s.world, x, z);
+    const env = envById(s.envId);
+    this.scene.fog = new THREE.Fog(env.palette.fog, 800, 4000);
+    this.sun.castShadow = quality !== 'eco';
+    this.sun.shadow.mapSize.set(quality === 'ultra' ? 4096 : 2048, quality === 'ultra' ? 4096 : 2048);
+    this.sun.shadow.bias = -0.0004; this.sun.shadow.normalBias = 0.6;
+    this.scene.add(this.sun, this.sun.target, this.hemi);
+    this.skyMat = new THREE.ShaderMaterial({
+      side: THREE.BackSide, depthWrite: false, fog: false,
+      uniforms: { top: { value: new THREE.Color('#5FA8E0') }, horizon: { value: new THREE.Color(env.palette.sky) }, sunDir: { value: new THREE.Vector3(0, 1, 0) }, sunCol: { value: new THREE.Color('#FFF2D0') } },
+      vertexShader: 'varying vec3 vD; void main(){ vD = normalize(position); gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }',
+      fragmentShader: 'uniform vec3 top; uniform vec3 horizon; uniform vec3 sunDir; uniform vec3 sunCol; varying vec3 vD; void main(){ float h = clamp(vD.y, -0.2, 1.0); vec3 c = mix(horizon, top, pow(max(h, 0.0), 0.55)); float s = max(dot(normalize(vD), normalize(sunDir)), 0.0); c += sunCol * (pow(s, 600.0) * 2.5 + pow(s, 12.0) * 0.18); gl_FragColor = vec4(c, 1.0);\n#include <colorspace_fragment>\n}',
+    });
+    this.sky = new THREE.Mesh(new THREE.SphereGeometry(9000, 24, 12), this.skyMat);
+    this.sky.frustumCulled = false;
+    this.scene.add(this.sky);
+    this.people = new PeopleView(quality !== 'eco');
+    this.dyn = new DynamicView(quality === 'ultra');
+    this.scene.add(this.people.group, this.dyn.group, this.bGroup);
+    // pluie et neige autour de la caméra
+    const rp = new Float32Array(1800 * 6);
+    for (let i = 0; i < 1800; i++) { const x = Math.random() * 160 - 80, y = Math.random() * 80, z = Math.random() * 160 - 80; rp.set([x, y, z, x + 0.15, y - 1.4, z], i * 6); }
+    const rg = new THREE.BufferGeometry(); rg.setAttribute('position', new THREE.BufferAttribute(rp, 3));
+    this.rain = new THREE.LineSegments(rg, new THREE.LineBasicMaterial({ color: '#B9C8D4', transparent: true, opacity: 0.45 }));
+    this.rain.frustumCulled = false; this.rain.visible = false;
+    const sp = new Float32Array(1400 * 3);
+    for (let i = 0; i < 1400; i++) sp.set([Math.random() * 160 - 80, Math.random() * 70, Math.random() * 160 - 80], i * 3);
+    const sg = new THREE.BufferGeometry(); sg.setAttribute('position', new THREE.BufferAttribute(sp, 3));
+    this.snow = new THREE.Points(sg, new THREE.PointsMaterial({ color: '#FFFFFF', size: 0.35, transparent: true, opacity: 0.9 }));
+    this.snow.frustumCulled = false; this.snow.visible = false;
+    this.scene.add(this.rain, this.snow);
+    this.ghost = new THREE.Mesh(new THREE.BoxGeometry(1, 1, 1), new THREE.MeshBasicMaterial({ color: '#16A36D', transparent: true, opacity: 0.42, depthWrite: false }));
+    this.ghost.visible = false; this.scene.add(this.ghost);
+    this.brush = new THREE.Mesh(new THREE.RingGeometry(0.92, 1, 48).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({ color: '#F5F7F2', transparent: true, opacity: 0.85, depthTest: false }));
+    this.brush.visible = false; this.brush.renderOrder = 10; this.scene.add(this.brush);
+    this.selRing = new THREE.Mesh(new THREE.RingGeometry(0.75, 1, 32).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({ color: '#D4AF65', transparent: true, opacity: 0.95, depthTest: false }));
+    this.selRing.visible = false; this.selRing.renderOrder = 11; this.scene.add(this.selRing);
+    this.setState(s);
+  }
+
+  setState(s: GameState) {
+    this.s = s;
+    if (this.terrain) { this.scene.remove(this.terrain.group); }
+    if (this.veg) this.scene.remove(this.veg.group);
+    for (const [, b] of this.bMeshes) this.bGroup.remove(b.obj);
+    this.bMeshes.clear();
+    this.terrain = new TerrainView(s, this.quality);
+    this.veg = new VegetationView(s, this.quality);
+    this.scene.add(this.terrain.group, this.veg.group);
+    this.envId = s.envId;
+    const env = envById(s.envId);
+    (this.scene.fog as THREE.Fog).color.set(env.palette.fog);
+    this.syncBuildings();
+    this.lastTex = { day: s.time.day, rev: -1, snow: s.snowCover };
+  }
+
+  private syncBuildings() {
+    const s = this.s;
+    const seen = new Set<number>();
+    for (const b of s.buildings) {
+      seen.add(b.id);
+      const key = `${b.type}:${b.level}:${b.x}:${b.z}:${b.rot}:${s.world.rev.height}`;
+      const cur = this.bMeshes.get(b.id);
+      if (cur && cur.key === key) continue;
+      if (cur) this.bGroup.remove(cur.obj);
+      this.bMeshes.set(b.id, { key, obj: this.makeBuilding(b) });
+    }
+    for (const [id, b] of this.bMeshes) if (!seen.has(id)) { this.bGroup.remove(b.obj); this.bMeshes.delete(id); }
+  }
+
+  private makeBuilding(b: Building) {
+    const g = new THREE.Group();
+    const { solid, glass } = buildingModel(b, this.envId, this.s);
+    const m = new THREE.Mesh(solid, this.bMat); m.castShadow = this.quality !== 'eco'; m.receiveShadow = true; g.add(m);
+    if (glass) { const gm = new THREE.Mesh(glass, this.glassMat); g.add(gm); }
+    // socle maçonné pour les terrains en pente
+    if (!b.walkable) {
+      const base = baseHeight(this.s, b);
+      let low = base; for (const [dx, dz] of [[-0.5, -0.5], [0.5, -0.5], [-0.5, 0.5], [0.5, 0.5]]) low = Math.min(low, heightAt(this.s.world, b.x + dx * (b.rot % 2 ? b.d : b.w), b.z + dz * (b.rot % 2 ? b.w : b.d)));
+      if (base - low > 0.15) { const p = new THREE.Mesh(new THREE.BoxGeometry(b.w + 0.6, base - low + 0.4, b.d + 0.6), new THREE.MeshLambertMaterial({ color: '#A89F8E' })); p.position.y = -(base - low) / 2 - 0.1; g.add(p); }
+    }
+    if (b.type === 'practice') { const dg = rangeDecor(b); const dm = new THREE.Mesh(dg, this.bMat); dm.position.y = 0; g.add(dm); }
+    g.position.set(b.x, baseHeight(this.s, b), b.z);
+    g.rotation.y = (b.rot * Math.PI) / 2;
+    g.userData.building = b.id;
+    this.bGroup.add(g);
+    return g;
+  }
+
+  resize() {
+    const w = this.canvas.clientWidth, h = this.canvas.clientHeight;
+    this.renderer.setSize(w, h, false);
+    this.rig.resize(w, h);
+  }
+
+  setQuality(q: Quality) {
+    if (q === this.quality) return;
+    this.quality = q;
+    this.renderer.shadowMap.enabled = q !== 'eco';
+    this.sun.castShadow = q !== 'eco';
+    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, q === 'ultra' ? 2 : q === 'balanced' ? 1.5 : 1));
+    this.setState(this.s);
+    this.resize();
+  }
+
+  /** une image */
+  frame() {
+    const dt = Math.min(0.1, this.clock.getDelta());
+    this.realT += dt;
+    const s = this.s;
+    this.fpsAcc += dt; this.fpsN++;
+    if (this.fpsAcc > 1) { this.fps = Math.round(this.fpsN / this.fpsAcc); this.fpsAcc = 0; this.fpsN = 0; }
+    // suivi
+    if (this.follow) {
+      const p = this.followPos();
+      if (p) {
+        const r = this.rig;
+        if (r.mode === 'follow' || r.mode === 'tv' || r.mode === 'behind' || r.mode === 'side' || r.mode === 'green' || r.mode === 'aerial') {
+          r.goal.target.set(p.x, heightAt(s.world, p.x, p.z), p.z);
+          const aim = this.followAim();
+          if (r.mode === 'behind' && aim) { r.goal.yaw = Math.atan2(-aim[0], -aim[1]); r.goal.pitch = 0.2; r.goal.dist = Math.min(r.goal.dist, 18); }
+          if (r.mode === 'side' && aim) { r.goal.yaw = Math.atan2(-aim[1], aim[0]); r.goal.pitch = 0.18; r.goal.dist = 14; }
+          if (r.mode === 'aerial') { const h = this.followHole(); if (h) { r.goal.target.set((h.tee[0] + h.green[0]) / 2, 0, (h.tee[1] + h.green[1]) / 2); r.goal.pitch = 1.35; r.goal.dist = Math.max(180, Math.hypot(h.green[0] - h.tee[0], h.green[1] - h.tee[1]) * 1.5); } }
+          if (r.mode === 'green') { const h = this.followHole(); if (h) { r.goal.target.set(h.pin[0], 0, h.pin[1]); r.goal.pitch = 0.42; r.goal.dist = 32; } }
+          if (r.mode === 'tv' && this.dyn.followedBall) { r.goal.target.set(this.dyn.followedBall.x, this.dyn.followedBall.y * 0.4, this.dyn.followedBall.z); r.goal.dist = Math.max(40, r.goal.dist); }
+        }
+      } else this.follow = null;
+    }
+    this.rig.update(dt);
+    this.lighting();
+    // textures et maillages à jour
+    this.terrain.rebuild();
+    if (s.time.day !== this.lastTex.day || Math.abs(s.snowCover - this.lastTex.snow) > 0.08) { this.terrain.refreshTexture(); this.lastTex.day = s.time.day; this.lastTex.snow = s.snowCover; }
+    this.veg.update();
+    this.syncBuildings();
+    this.terrain.uniforms.uTime.value = this.realT;
+    this.people.update(s, now(s) + (this.realT % 1) * 0);
+    this.dyn.update(s, this.realT, this.follow?.kind === 'flight' ? this.follow.id : this.followFlightId());
+    this.selection();
+    this.weatherFx(dt);
+    this.renderer.render(this.scene, this.rig.cam);
+  }
+
+  private followPos(): { x: number; z: number } | null {
+    if (!this.follow) return null;
+    if (this.follow.kind === 'agent') { const a = agentById(this.s, this.follow.id); if (!a) return null; if (this.rig.mode === 'tv' && this.dyn.followedBall) return { x: this.dyn.followedBall.x, z: this.dyn.followedBall.z }; return a; }
+    const f = this.s.flights.find((x) => x.id === this.follow!.id);
+    if (!f) return null;
+    if (this.dyn.followedBall) return { x: this.dyn.followedBall.x, z: this.dyn.followedBall.z };
+    const a = agentById(this.s, f.members[f.shot?.member ?? 0]);
+    return a ?? null;
+  }
+  private followFlightId() { if (this.follow?.kind !== 'agent') return null; const a = agentById(this.s, this.follow.id); return a?.flight ?? null; }
+  private followHole() {
+    const fid = this.follow?.kind === 'flight' ? this.follow.id : this.followFlightId();
+    const f = this.s.flights.find((x) => x.id === fid);
+    return f ? holeAt(this.s, f.holeIdx) : null;
+  }
+  private followAim(): [number, number] | null {
+    const h = this.followHole();
+    const p = this.followPos();
+    if (!h || !p) return null;
+    const dx = h.pin[0] - p.x, dz = h.pin[1] - p.z, d = Math.hypot(dx, dz) || 1;
+    return [dx / d, dz / d];
+  }
+
+  setCameraMode(m: CamMode) { this.rig.mode = m; if (m === 'follow') this.rig.goal.dist = Math.min(this.rig.goal.dist, 60); }
+
+  private lighting() {
+    const s = this.s;
+    const h = s.time.sec / 3600;
+    const { rise, set } = sunTimes(s.time.day);
+    const dayT = (h - rise) / (set - rise);
+    const elev = Math.sin(Math.max(-0.15, Math.min(1.15, dayT)) * Math.PI) * 0.95;
+    const az = Math.PI * (0.15 + dayT * 0.7);
+    const c = currentConditions(s);
+    const overcast = c.kind === 'rain' || c.kind === 'storm' || c.kind === 'snow' ? 0.45 : c.kind === 'cloud' || c.kind === 'fog' ? 0.72 : 1;
+    const day = Math.max(0, Math.min(1, elev * 3 + 0.15));
+    const sd = new THREE.Vector3(Math.cos(az) * Math.cos(Math.max(0.08, elev)), Math.sin(Math.max(0.08, elev)), Math.sin(az) * Math.cos(Math.max(0.08, elev)) * 0.6 + 0.3).normalize();
+    const t = this.rig.target;
+    const span = Math.max(60, Math.min(520, this.rig.dist * 1.1));
+    this.sun.position.set(t.x + sd.x * 900, t.y + sd.y * 900, t.z + sd.z * 900);
+    this.sun.target.position.copy(t);
+    const sc = this.sun.shadow.camera as THREE.OrthographicCamera;
+    if (sc.right !== span) { sc.left = -span; sc.right = span; sc.top = span; sc.bottom = -span; sc.near = 100; sc.far = 2200; sc.updateProjectionMatrix(); }
+    const warm = Math.max(0, 1 - elev * 2.5);
+    this.sun.color.setRGB(1, 0.93 - warm * 0.25, 0.82 - warm * 0.4);
+    this.sun.intensity = 2.7 * day * overcast;
+    this.hemi.intensity = 0.35 + 0.9 * day * (0.6 + overcast * 0.4);
+    this.hemi.color.setRGB(0.78 + 0.1 * day, 0.86, 0.95);
+    const env = envById(this.envId);
+    const fogC = new THREE.Color(env.palette.fog).multiplyScalar(0.25 + 0.75 * day);
+    if (overcast < 1) fogC.lerp(new THREE.Color('#9AA4AA').multiplyScalar(0.3 + 0.7 * day), 0.6);
+    const fog = this.scene.fog as THREE.Fog;
+    fog.color.copy(fogC);
+    const d = this.rig.dist;
+    const fogK = c.fog > 0 ? 1 - c.fog * 0.85 : c.raining ? 0.6 : 1;
+    fog.near = (d * 1.4 + 300) * fogK; fog.far = (d * 5 + 2600) * fogK;
+    const top = new THREE.Color('#4F9BDA').lerp(new THREE.Color('#8E9AA3'), 1 - overcast).multiplyScalar(0.15 + 0.85 * day);
+    this.skyMat.uniforms.top.value.copy(top);
+    this.skyMat.uniforms.horizon.value.copy(fogC);
+    this.skyMat.uniforms.sunDir.value.copy(sd);
+    this.skyMat.uniforms.sunCol.value.setRGB(1, 0.9 - warm * 0.3, 0.7 - warm * 0.4).multiplyScalar(overcast > 0.9 ? 1 : 0.2);
+    this.sky.position.copy(this.rig.cam.position);
+    this.glassMat.emissiveIntensity = Math.max(0, 1 - day * 1.6) * 1.4;
+    const wm = this.terrain.waterMat;
+    wm.uniforms.uSun.value.copy(sd); wm.uniforms.uLight.value = 0.35 + 0.65 * day * (0.5 + overcast * 0.5);
+    wm.uniforms.uSky.value.copy(top).lerp(fogC, 0.5);
+    wm.uniforms.fogColor.value.copy(fog.color); wm.uniforms.fogNear.value = fog.near; wm.uniforms.fogFar.value = fog.far;
+    this.renderer.toneMappingExposure = 0.85 + 0.25 * day;
+  }
+
+  private weatherFx(dt: number) {
+    const c = currentConditions(this.s);
+    const t = this.rig.target;
+    const near = this.rig.dist < 500;
+    this.rain.visible = near && (c.kind === 'rain' || c.kind === 'storm');
+    this.snow.visible = near && c.kind === 'snow';
+    const fall = (g: THREE.BufferGeometry, speed: number, stride: number) => {
+      const p = g.attributes.position as THREE.BufferAttribute, arr = p.array as Float32Array;
+      for (let i = 0; i < arr.length; i += stride) {
+        arr[i + 1] -= speed * dt * (stride === 6 ? 1 : 0.15 + ((i * 7) % 10) / 30);
+        if (stride === 6) arr[i + 4] -= speed * dt;
+        if (arr[i + 1] < 0) { arr[i + 1] += 80; if (stride === 6) arr[i + 4] += 80; }
+        if (stride === 3) arr[i] += Math.sin(this.realT + i) * dt * 0.3;
+      }
+      p.needsUpdate = true;
+    };
+    if (this.rain.visible) { fall(this.rain.geometry, 38, 6); this.rain.position.set(t.x, t.y, t.z); }
+    if (this.snow.visible) { fall(this.snow.geometry, 9, 3); this.snow.position.set(t.x, t.y, t.z); }
+  }
+
+  private selection() {
+    const sel = this.selected;
+    this.selRing.visible = false;
+    if (!sel) return;
+    let x = 0, z = 0, r = 1.2;
+    if (sel.kind === 'agent') { const a = agentById(this.s, sel.id); if (!a || a.anim === 'hidden') return; x = a.x; z = a.z; }
+    else if (sel.kind === 'building') { const b = this.s.buildings.find((q) => q.id === sel.id); if (!b) return; x = b.x; z = b.z; r = Math.max(b.w, b.d) * 0.62; }
+    else { const v = this.s.vehicles.find((q) => q.id === sel.id); if (!v) return; x = v.x; z = v.z; r = 3; }
+    this.selRing.visible = true;
+    const pulse = 1 + Math.sin(this.realT * 5) * 0.06;
+    this.selRing.scale.set(r * pulse, 1, r * pulse);
+    this.selRing.position.set(x, heightAt(this.s.world, x, z) + 0.15, z);
+  }
+
+  // ---------------------------------------------------------------- sélection à l'écran
+  screenToGround(cx: number, cy: number): [number, number] | null {
+    const rect = this.canvas.getBoundingClientRect();
+    const ndc = new THREE.Vector2(((cx - rect.left) / rect.width) * 2 - 1, -((cy - rect.top) / rect.height) * 2 + 1);
+    const ray = new THREE.Raycaster(); ray.setFromCamera(ndc, this.rig.cam);
+    const o = ray.ray.origin, d = ray.ray.direction;
+    let prev = 0;
+    const stepBase = Math.max(0.5, this.rig.dist / 200);
+    for (let t = 0; t < this.rig.dist * 8; t += stepBase) {
+      const x = o.x + d.x * t, y = o.y + d.y * t, z = o.z + d.z * t;
+      if (y <= heightAt(this.s.world, x, z)) {
+        // affinage par dichotomie
+        let a = prev, b = t;
+        for (let k = 0; k < 12; k++) { const m = (a + b) / 2; const mx = o.x + d.x * m, my = o.y + d.y * m, mz = o.z + d.z * m; if (my <= heightAt(this.s.world, mx, mz)) b = m; else a = m; }
+        const px = o.x + d.x * b, pz = o.z + d.z * b;
+        if (px < -1 || pz < -1 || px > WORLD + 1 || pz > WORLD + 1) return null;
+        return [px, pz];
+      }
+      prev = t;
+    }
+    return null;
+  }
+
+  pick(cx: number, cy: number): Pick | null {
+    const rect = this.canvas.getBoundingClientRect();
+    const px = cx - rect.left, py = cy - rect.top;
+    const v = new THREE.Vector3();
+    let best: Pick | null = null, bd = 26;
+    const test = (kind: 'agent' | 'vehicle', id: number, x: number, y: number, z: number) => {
+      v.set(x, y, z).project(this.rig.cam);
+      if (v.z > 1) return;
+      const sx = ((v.x + 1) / 2) * rect.width, sy = ((1 - v.y) / 2) * rect.height;
+      const d = Math.hypot(sx - px, sy - py);
+      if (d < bd) { bd = d; best = { kind, id, x, z }; }
+    };
+    for (const p of this.people.shown) test('agent', p.id, p.x, p.y, p.z);
+    for (const p of this.dyn.shownVehicles) test('vehicle', p.id, p.x, p.y, p.z);
+    if (best) return best;
+    const g = this.screenToGround(cx, cy);
+    if (!g) return null;
+    for (const b of this.s.buildings) {
+      const [hw, hd] = b.rot % 2 ? [b.d / 2, b.w / 2] : [b.w / 2, b.d / 2];
+      if (Math.abs(g[0] - b.x) <= hw + 2 && Math.abs(g[1] - b.z) <= hd + 2) return { kind: 'building', id: b.id, x: b.x, z: b.z };
+    }
+    return { kind: 'ground', x: g[0], z: g[1] };
+  }
+
+  /** aperçu de construction */
+  setGhost(g: { x: number; z: number; w: number; d: number; rot: number; ok: boolean } | null) {
+    if (!g) { this.ghost.visible = false; return; }
+    const [w, d] = g.rot % 2 ? [g.d, g.w] : [g.w, g.d];
+    this.ghost.visible = true;
+    this.ghost.scale.set(w, 5, d);
+    this.ghost.position.set(g.x, heightAt(this.s.world, g.x, g.z) + 2.5, g.z);
+    (this.ghost.material as THREE.MeshBasicMaterial).color.set(g.ok ? '#16A36D' : '#E25B4F');
+  }
+
+  setBrush(b: { x: number; z: number; r: number; color?: string } | null) {
+    if (!b) { this.brush.visible = false; return; }
+    this.brush.visible = true;
+    this.brush.scale.set(b.r, 1, b.r);
+    this.brush.position.set(b.x, heightAt(this.s.world, b.x, b.z) + 0.3, b.z);
+    (this.brush.material as THREE.MeshBasicMaterial).color.set(b.color ?? '#F5F7F2');
+  }
+
+  /** grille des parcelles (achat de terrain) */
+  showParcels(on: boolean) {
+    if (this.parcels) { this.scene.remove(this.parcels); this.parcels.geometry.dispose(); this.parcels = null; }
+    if (!on) return;
+    const w = this.s.world, pos: number[] = [], col: number[] = [];
+    const S = PARCEL * CELL;
+    const owned = (i: number, j: number) => i >= 0 && j >= 0 && i < PN && j < PN && w.owned[j * PN + i] === 1;
+    for (let j = 0; j < PN; j++) for (let i = 0; i < PN; i++) {
+      const o = owned(i, j), adj = !o && (owned(i - 1, j) || owned(i + 1, j) || owned(i, j - 1) || owned(i, j + 1));
+      if (!o && !adj) continue;
+      const c = o ? [0.09, 0.64, 0.43] : [0.83, 0.69, 0.4];
+      const x0 = i * S, z0 = j * S, x1 = x0 + S, z1 = z0 + S;
+      const seg = (ax: number, az: number, bx: number, bz: number) => {
+        for (let k = 0; k < 8; k++) {
+          const t0 = k / 8, t1 = (k + 1) / 8;
+          const xa = ax + (bx - ax) * t0, za = az + (bz - az) * t0, xb = ax + (bx - ax) * t1, zb = az + (bz - az) * t1;
+          pos.push(xa, heightAt(w, xa, za) + 0.6, za, xb, heightAt(w, xb, zb) + 0.6, zb); col.push(...c, ...c);
+        }
+      };
+      if (!(o && owned(i, j - 1))) seg(x0, z0, x1, z0);
+      if (!(o && owned(i, j + 1))) seg(x0, z1, x1, z1);
+      if (!(o && owned(i - 1, j))) seg(x0, z0, x0, z1);
+      if (!(o && owned(i + 1, j))) seg(x1, z0, x1, z1);
+    }
+    const g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+    g.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
+    this.parcels = new THREE.LineSegments(g, new THREE.LineBasicMaterial({ vertexColors: true, depthTest: false, transparent: true, opacity: 0.9 }));
+    this.parcels.renderOrder = 9;
+    this.scene.add(this.parcels);
+  }
+
+  /** image de la carte pour la mini-carte (texture du terrain) */
+  minimapData() { return { data: this.terrain.texData, size: this.terrain.texSize }; }
+
+  dispose() {
+    this.rig.dispose();
+    this.renderer.dispose();
+  }
+}

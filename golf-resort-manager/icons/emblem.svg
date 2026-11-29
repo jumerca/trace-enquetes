@@ -1,0 +1,26 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 200" width="200" height="200">
+  <defs>
+    <linearGradient id="esky" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#173D4A"/><stop offset="1" stop-color="#123D2D"/></linearGradient>
+    <linearGradient id="efw" x1="0" y1="1" x2="1" y2="0"><stop offset="0" stop-color="#16A36D"/><stop offset="1" stop-color="#83BC53"/></linearGradient>
+    <linearGradient id="egold" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#E9CF8E"/><stop offset=".5" stop-color="#D4AF65"/><stop offset="1" stop-color="#A9843E"/></linearGradient>
+    <radialGradient id="eball" cx=".38" cy=".35" r=".7"><stop offset="0" stop-color="#FFFFFF"/><stop offset="1" stop-color="#D5DDD6"/></radialGradient>
+    <clipPath id="ec"><circle cx="100" cy="100" r="88"/></clipPath>
+  </defs>
+  <circle cx="100" cy="100" r="96" fill="url(#egold)"/>
+  <circle cx="100" cy="100" r="91" fill="#0E2F23"/>
+  <g clip-path="url(#ec)">
+    <rect x="0" y="0" width="200" height="200" fill="url(#esky)"/>
+    <circle cx="62" cy="70" r="17" fill="url(#eball)"/>
+    <g fill="#9FB3A6" opacity=".55"><circle cx="64.26" cy="70.00" r="1.05"/><circle cx="59.11" cy="72.65" r="1.05"/><circle cx="62.44" cy="64.96" r="1.05"/><circle cx="65.64" cy="74.75" r="1.05"/><circle cx="55.32" cy="68.82" r="1.05"/><circle cx="68.33" cy="65.97" r="1.05"/><circle cx="59.88" cy="77.88" r="1.05"/><circle cx="57.96" cy="62.22" r="1.05"/><circle cx="70.76" cy="73.20" r="1.05"/><circle cx="52.88" cy="73.76" r="1.05"/><circle cx="66.39" cy="60.61" r="1.05"/><circle cx="65.25" cy="80.35" r="1.05"/><circle cx="52.21" cy="64.33" r="1.05"/><circle cx="73.48" cy="67.47" r="1.05"/></g>
+    <path d="M0 122 C 40 98, 78 104, 112 96 S 170 78, 200 84 L200 200 L0 200Z" fill="#2E6B3F"/>
+    <path d="M0 150 C 30 128, 70 120, 104 124 C 140 128, 150 108, 200 104 L200 200 L0 200Z" fill="url(#efw)"/>
+    <path d="M-4 164 C 34 140, 74 134, 106 138 C 138 142, 156 124, 204 118" fill="none" stroke="#F5F7F2" stroke-width="2.2" stroke-linecap="round" opacity=".85"/>
+    <path d="M-4 176 C 36 154, 78 150, 108 153 C 140 156, 160 140, 204 134" fill="none" stroke="#F5F7F2" stroke-width="1.2" stroke-linecap="round" opacity=".45"/>
+    <path d="M0 188 C 50 172, 120 178, 200 160 L200 200 L0 200Z" fill="#35C9C1" opacity=".9"/>
+    <path d="M10 194 C 60 182, 130 186, 200 172" fill="none" stroke="#F5F7F2" stroke-width="1" opacity=".5"/>
+    <ellipse cx="136" cy="116" rx="20" ry="5.2" fill="#B9E07F"/>
+    <rect x="134.6" y="52" width="2.6" height="64" rx="1.2" fill="#F5F7F2"/>
+    <path d="M137 53 C 150 50, 158 57, 172 54 C 166 61, 166 66, 170 72 C 157 75, 150 68, 137 71Z" fill="url(#egold)"/>
+    <ellipse cx="136" cy="116.5" rx="2.6" ry="1" fill="#0E2F23"/>
+  </g>
+  <circle cx="100" cy="100" r="88" fill="none" stroke="#F5F7F2" stroke-opacity=".18" stroke-width="1"/></svg>
