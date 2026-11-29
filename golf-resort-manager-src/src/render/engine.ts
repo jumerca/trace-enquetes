@@ -199,7 +199,7 @@ export class Engine {
     this.syncBuildings();
     this.terrain.uniforms.uTime.value = this.realT;
     this.people.update(s, now(s) + (this.realT % 1) * 0);
-    this.dyn.update(s, this.realT, this.follow?.kind === 'flight' ? this.follow.id : this.followFlightId());
+    this.dyn.update(s, this.realT, this.follow?.kind === 'flight' ? this.follow.id : this.followFlightId(), this.rig.dist);
     this.selection();
     this.weatherFx(dt);
     this.renderer.render(this.scene, this.rig.cam);
@@ -239,7 +239,7 @@ export class Engine {
     const az = Math.PI * (0.15 + dayT * 0.7);
     const c = currentConditions(s);
     const overcast = c.kind === 'rain' || c.kind === 'storm' || c.kind === 'snow' ? 0.45 : c.kind === 'cloud' || c.kind === 'fog' ? 0.72 : 1;
-    const day = Math.max(0, Math.min(1, elev * 3 + 0.15));
+    const day = Math.max(0, Math.min(1, elev * 4.5 + 0.3));
     const sd = new THREE.Vector3(Math.cos(az) * Math.cos(Math.max(0.08, elev)), Math.sin(Math.max(0.08, elev)), Math.sin(az) * Math.cos(Math.max(0.08, elev)) * 0.6 + 0.3).normalize();
     const t = this.rig.target;
     const span = Math.max(60, Math.min(520, this.rig.dist * 1.1));

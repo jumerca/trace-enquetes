@@ -141,6 +141,7 @@ export class CameraRig {
     this.dist += (this.goal.dist - this.dist) * k;
     const gy = this.groundAt(this.target.x, this.target.z);
     this.target.y += (gy - this.target.y) * k;
+    if (Math.abs(gy - this.target.y) > 12) this.target.y = gy;
     const cp = Math.cos(this.pitch);
     this.cam.position.set(this.target.x + Math.sin(this.yaw) * cp * this.dist, this.target.y + Math.sin(this.pitch) * this.dist, this.target.z + Math.cos(this.yaw) * cp * this.dist);
     // la caméra ne passe jamais sous le relief

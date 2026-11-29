@@ -9,7 +9,8 @@ while (s.time.sec < until) step(s, 1);
 const e = new Engine(document.getElementById('c') as HTMLCanvasElement, s, (q.get('q') as 'ultra') ?? 'balanced');
 e.resize();
 const r = e.rig;
-const fx = q.get('x'), fz = q.get('z');
+let fx = q.get('x'), fz = q.get('z');
+if (q.get('golfer')) { const a = s.agents.find((x) => x.state === 'play'); if (a) { fx = String(a.x); fz = String(a.z); } }
 const hub = s.buildings[0];
 r.goal.target.set(fx ? Number(fx) : hub.x, 0, fz ? Number(fz) : hub.z);
 r.goal.dist = Number(q.get('d') ?? 600); r.goal.pitch = Number(q.get('p') ?? 0.8); r.goal.yaw = Number(q.get('y') ?? 0.7);

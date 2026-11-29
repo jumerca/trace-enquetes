@@ -193,4 +193,8 @@ table.t tr.click { cursor: pointer; } table.t tr.click:hover td { background: #F
   .leader { display: none; }
   .toasts { top: 92px; }
   .version { bottom: 64px; }
+  body.has-badge .nav { bottom: 58px; }
+  body.has-badge .minimap { bottom: 134px; } body.has-badge .camtools { bottom: 262px; }
+  body.has-badge .inspector, body.has-badge .toolbar, body.has-badge .tvbar { bottom: 134px; }
+  body.has-badge .version { bottom: 122px; }
 }

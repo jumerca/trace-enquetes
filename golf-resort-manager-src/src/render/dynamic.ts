@@ -113,7 +113,7 @@ export class DynamicView {
     }
   }
 
-  update(s: GameState, realTime: number, followFlight: number | null) {
+  update(s: GameState, realTime: number, followFlight: number | null, camDist = 200) {
     const key = s.holes.map((h) => `${h.id}:${h.tee.join()}:${h.green.join()}`).join('|') + s.world.rev.height;
     if (key !== this.holesKey) { this.buildCourse(s); this.holesKey = key; }
     const m = new THREE.Matrix4(), q = new THREE.Quaternion(), v = new THREE.Vector3(), one = new THREE.Vector3(1, 1, 1), up = new THREE.Vector3(0, 1, 0), c = new THREE.Color();
@@ -165,7 +165,7 @@ export class DynamicView {
     // balles
     let nb = 0;
     const t = now(s);
-    const bs = 2.2; // les balles sont légèrement grossies pour rester visibles
+    const bs = Math.max(1, Math.min(3, camDist / 40)); // grossies avec le dézoom pour rester visibles
     this.followedBall = null;
     let trail = 0;
     for (const f of s.flights) {
