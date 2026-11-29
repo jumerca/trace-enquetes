@@ -64,3 +64,25 @@
 6. Équilibrage sur plusieurs saisons à affiner ; la Corrèze peut produire un trou très difficile.
 7. Académie, hôtels, restaurant gastronomique détaillé, classements internationaux : V0.4–V0.5.
 8. Six environnements sur les douze prévus.
+
+## Mise à jour 0.1.x (consolidation)
+- **Web Worker** : « Passer au lendemain » et « 7j » simulent en arrière-plan (une semaine ≈ 8 s), l'affichage reste fluide.
+- **Tutoriel** de premier lancement en 7 étapes (relançable depuis Paramètres).
+- **Rythme de jeu** : « ready golf », partenaires qui avancent pendant les coups ; 9 trous ≈ 1 h 25, attente sur le parcours
+  passée de 71 min à 2 min en moyenne (elle faisait chuter satisfaction, réputation et fréquentation).
+- **Sol net** : contours des bunkers, chemins, routes, greens, départs et fairways calculés dans le shader ; détail des matières de près.
+- **Swing** : plan de swing incliné, rotation des hanches, transfert du poids, armé et relâché, tête stable, finish tenu.
+- **Équilibrage** (carrière passive simulée mois par mois, Campagne française, aucune action du joueur) :
+
+| Mois | Recettes | Charges | Visiteurs | Membres |
+|---|---|---|---|---|
+| mars | 22 234 € | 25 717 € | 808 | 52 |
+| juin | 35 219 € | 29 135 € | 1 125 | 67 |
+| août | 39 333 € | 30 031 € | 1 153 | 85 |
+| novembre | 28 542 € | 25 686 € | 884 | 96 |
+| décembre | 18 593 € | 25 934 € | 520 | 99 |
+| janvier (impôt annuel inclus) | 20 449 € | 34 144 € | 601 | 103 |
+
+  Sans aucune décision, le domaine dégage environ 35 000 € par an avant impôt : de quoi financer un investissement par
+  saison ou deux. Une mauvaise gestion (sureffectif, constructions excessives, prix dissuasifs) mène toujours à la faillite.
+  Simulation reproductible : `BALANCE_YEARS=1 BALANCE_OUT=bal.txt npx vitest run tests/long/balance.test.ts`.
