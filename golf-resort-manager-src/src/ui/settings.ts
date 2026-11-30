@@ -10,13 +10,12 @@ export function loadPrefs(): Prefs {
 }
 export function savePrefs(p: Prefs) { try { localStorage.setItem(KEY, JSON.stringify(p)); } catch { /* stockage indisponible */ } }
 
-/** niveau automatique : Économique sur les appareils modestes (≤ 4 Go, ≤ 4 cœurs, mobiles) */
+/** niveau automatique : Équilibré partout (résolution adaptée en continu par le moteur), Économique seulement
+ *  sur les appareils très modestes (≤ 2 Go de mémoire ou ≤ 2 cœurs) */
 export function autoQuality(): Quality {
   const mem = (navigator as Navigator & { deviceMemory?: number }).deviceMemory ?? 8;
   const cores = navigator.hardwareConcurrency ?? 8;
-  const mobile = /Android|iPhone|iPad|Mobile/i.test(navigator.userAgent);
-  if (mem <= 4 || cores <= 4) return 'eco';
-  if (mobile) return 'balanced';
+  if (mem <= 2 || cores <= 2) return 'eco';
   return 'balanced';
 }
 export const resolveQuality = (p: Prefs): Quality => (p.quality === 'auto' ? autoQuality() : p.quality);

@@ -1,5 +1,5 @@
 // Recherche de chemin A* sur la grille de 4 m (piétons et machines), avec lissage par ligne de vue.
-import { World, N, CELL, walkCost, NO_WATER } from './world';
+import { World, N, CELL, walkCost, NO_WATER, occVersion } from './world';
 import type { P2 } from './course';
 
 const SIZE = N * N;
@@ -35,6 +35,10 @@ function pop() {
   return top;
 }
 
+/** statistiques optionnelles (outil de mesure) */
+export let navStats: { calls: number; fails: number; iters: number; slow?: number } | null = null;
+export function setNavStats(v: typeof navStats) { navStats = v; }
+
 export type CostFn = (w: World, i: number, j: number) => number;
 export const vehicleCost: CostFn = (w, i, j) => {
   if (i < 0 || j < 0 || i >= N || j >= N) return Infinity;
@@ -44,10 +48,30 @@ export const vehicleCost: CostFn = (w, i, j) => {
 };
 
 export function findPath(w: World, from: P2, to: P2, cost: CostFn = walkCost, maxIter = 60000): P2[] | null {
+  const si = clampI(Math.floor(from[0] / CELL)), sj = clampI(Math.floor(from[1] / CELL)), ti = clampI(Math.floor(to[0] / CELL)), tj = clampI(Math.floor(to[1] / CELL));
+  // mémoire des trajets récents (machines qui repartent du même hangar vers les mêmes zones)
+  const ck = `${cost === walkCost ? 'w' : cost === vehicleCost ? 'v' : ''}${maxIter}:${si},${sj}>${ti},${tj}:${occVersion.get(w) ?? 0}:${w.rev.water}:${w.rev.height}:${cost === vehicleCost ? w.rev.trees : w.rev.surf}`;
+  const hit = cost === walkCost || cost === vehicleCost ? pathCache.get(ck) : undefined;
+  if (hit !== undefined) { pathCache.delete(ck); pathCache.set(ck, hit); return hit ? hit.map((p) => [p[0], p[1]] as P2) : null; }
+  const T0 = navStats ? performance.now() : 0;
+  const r = findPath0(w, from, to, cost, maxIter);
+  if (navStats && performance.now() - T0 > 8) { navStats.slow = (navStats.slow ?? 0) + 1; }
+  if (cost === walkCost || cost === vehicleCost) { pathCache.set(ck, r ? r.map((p) => [p[0], p[1]] as P2) : null); if (pathCache.size > 400) pathCache.delete(pathCache.keys().next().value!); }
+  return r;
+}
+const pathCache = new Map<string, P2[] | null>();
+function findPath0(w: World, from: P2, to: P2, cost: CostFn, maxIter: number): P2[] | null {
   const si = clampI(Math.floor(from[0] / CELL)), sj = clampI(Math.floor(from[1] / CELL));
   let ti = clampI(Math.floor(to[0] / CELL)), tj = clampI(Math.floor(to[1] / CELL));
   if (!isFinite(cost(w, ti, tj))) { const n = nearestFree(w, ti, tj, cost); if (!n) return null; [ti, tj] = n; }
   if (lineFree(w, from, to, cost)) return [to];
+  // zones accessibles : une cible hors de la zone du départ est refusée sans recherche
+  const comp = components(w, cost);
+  if (comp) {
+    let cs = comp[sj * N + si];
+    if (cs < 0) { const n = nearestFree(w, si, sj, cost); cs = n ? comp[n[1] * N + n[0]] : -1; }
+    if (cs < 0 || cs !== comp[tj * N + ti]) { if (navStats) { navStats.calls++; navStats.fails++; } return null; }
+  }
   cur++; if (cur > 4e9) { cur = 1; stamp.fill(0); closed.fill(0); }
   heap.length = 0;
   const s = sj * N + si, t = tj * N + ti;
@@ -70,6 +94,7 @@ export function findPath(w: World, from: P2, to: P2, cost: CostFn = walkCost, ma
       if (stamp[nk] !== cur || ng < g[nk]) { stamp[nk] = cur; g[nk] = ng; came[nk] = k; fs[nk] = ng + h(ni, nj, ti, tj); push(nk); }
     }
   }
+  if (navStats) { navStats.calls++; navStats.iters += it; if (closed[t] !== cur) { navStats.fails++; } }
   if (closed[t] !== cur) return null;
   const cells: P2[] = [];
   for (let k = t; k !== -1 && k !== s; k = came[k]) cells.push([((k % N) + 0.5) * CELL, (((k / N) | 0) + 0.5) * CELL]);
@@ -78,8 +103,41 @@ export function findPath(w: World, from: P2, to: P2, cost: CostFn = walkCost, ma
   return smooth(w, from, cells, cost);
 }
 
+// ---------------------------------------------------------------- composantes connexes (cache par état du monde)
+const compCache = new Map<CostFn, { w: World; key: string; comp: Int32Array }>();
+const queue = new Int32Array(SIZE);
+function components(w: World, cost: CostFn): Int32Array | null {
+  if (cost !== walkCost && cost !== vehicleCost) return null;
+  const key = `${occVersion.get(w) ?? 0}:${w.rev.water}:${w.rev.height}:${cost === vehicleCost ? w.rev.trees : 0}`;
+  const c = compCache.get(cost);
+  if (c && c.w === w && c.key === key) return c.comp;
+  const comp = c && c.w === w ? c.comp : new Int32Array(SIZE);
+  comp.fill(-2);
+  let label = 0;
+  for (let k0 = 0; k0 < SIZE; k0++) {
+    if (comp[k0] !== -2) continue;
+    if (!isFinite(cost(w, k0 % N, (k0 / N) | 0))) { comp[k0] = -1; continue; }
+    let qh = 0, qt = 0;
+    queue[qt++] = k0; comp[k0] = label;
+    while (qh < qt) {
+      const k = queue[qh++], i = k % N, j = (k / N) | 0;
+      for (let d = 0; d < 4; d++) {
+        const ni = i + (d === 0 ? 1 : d === 1 ? -1 : 0), nj = j + (d === 2 ? 1 : d === 3 ? -1 : 0);
+        if (ni < 0 || nj < 0 || ni >= N || nj >= N) continue;
+        const nk = nj * N + ni;
+        if (comp[nk] !== -2) continue;
+        if (!isFinite(cost(w, ni, nj))) { comp[nk] = -1; continue; }
+        comp[nk] = label; queue[qt++] = nk;
+      }
+    }
+    label++;
+  }
+  compCache.set(cost, { w, key, comp });
+  return comp;
+}
+
 const clampI = (v: number) => Math.max(0, Math.min(N - 1, v));
-const h = (i: number, j: number, ti: number, tj: number) => { const dx = Math.abs(i - ti), dz = Math.abs(j - tj); return (dx + dz + (1.4142 - 2) * Math.min(dx, dz)) * 0.8; };
+const h = (i: number, j: number, ti: number, tj: number) => { const dx = Math.abs(i - ti), dz = Math.abs(j - tj); return (dx + dz + (1.4142 - 2) * Math.min(dx, dz)) * 1.25; };
 
 function nearestFree(w: World, i: number, j: number, cost: CostFn): [number, number] | null {
   for (let r = 1; r < 12; r++) for (let b = -r; b <= r; b++) for (let a = -r; a <= r; a++) {

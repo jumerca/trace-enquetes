@@ -151,7 +151,11 @@ export function walkCost(w: World, i: number, j: number) {
   return c;
 }
 
+/** version de la grille d'occupation (bâtiments), pour les caches de navigation */
+export const occVersion = new WeakMap<World, number>();
+
 export function rebuildOcc(w: World, buildings: { id: number; x: number; z: number; w: number; d: number; rot: number; walkable?: boolean }[]) {
+  occVersion.set(w, (occVersion.get(w) ?? 0) + 1);
   w.occ.fill(-1);
   for (const b of buildings) {
     if (b.walkable) continue;

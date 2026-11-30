@@ -88,6 +88,7 @@ export function GameScreen({ state, onQuit }: { state: GameState; onQuit: () => 
     window.addEventListener('resize', rs);
     let raf = 0, last = performance.now(), uiAcc = 0, lastShot = new Map<number, string>();
     setLoading(false);
+    if (Engine.prof) (window as unknown as { __eng: Engine }).__eng = e;
     const loop = () => {
       const t0 = performance.now();
       const dt = Math.min(0.25, (t0 - last) / 1000); last = t0;
@@ -96,6 +97,7 @@ export function GameScreen({ state, onQuit }: { state: GameState; onQuit: () => 
       let sim = dt * mul;
       const maxStep = mul >= 300 ? 3 : mul >= 30 ? 2 : 1;
       while (!simBusy.current && sim > 1e-6 && performance.now() - t0 < 22 && !st.gameOver) { const d = Math.min(sim, maxStep); step(st, d); sim -= d; }
+      if (Engine.prof) (Engine.prof.sim ??= []).push(performance.now() - t0);
       e.frame();
       // sons des coups proches de la caméra
       const cam = e.rig.target;

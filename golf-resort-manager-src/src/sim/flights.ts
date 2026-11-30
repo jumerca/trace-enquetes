@@ -8,6 +8,7 @@ import { newBall, playStroke, applyShot, maxStrokes, ShotEnv, HoleCard } from '.
 import { Surf } from './surfaces';
 import { walkTo, moveAlong, postRound, WALK } from './agents';
 import { findPath, vehicleCost } from './nav';
+import { walkCost } from './world';
 import { findB, door } from './places';
 import type { Vehicle } from './state';
 import { currentConditions, courseOpen } from './weather';
@@ -187,19 +188,19 @@ function playUpdate(s: GameState, f: Flight, members: Agent[], dt: number, r: Rn
 
 /** petit pas vers une cible en ligne droite (le parcours est ouvert), A* si obstacle */
 function stepTo(s: GameState, m: Agent, to: P2, dt: number) {
-  if (!m.path || m.pathI >= m.path.length || Math.hypot(m.path[m.path.length - 1][0] - to[0], m.path[m.path.length - 1][1] - to[1]) > 1) {
-    m.path = [to]; m.pathI = 0; m.speed = WALK * 1.05;
+  if (!m.path || m.pathI >= m.path.length || !m.navTo || Math.hypot(m.navTo[0] - to[0], m.navTo[1] - to[1]) > 1) {
+    m.path = [to]; m.pathI = 0; m.speed = WALK * 1.05; m.navTo = [to[0], to[1]];
     // contourne l'eau
     const L = Math.hypot(to[0] - m.x, to[1] - m.z);
     for (let d = 2; d < L; d += 3) {
       const x = m.x + ((to[0] - m.x) * d) / L, z = m.z + ((to[1] - m.z) * d) / L;
       const k = Math.floor(z / 4) * 384 + Math.floor(x / 4);
-      if (s.world.water[k] > -9000 || s.world.occ[k] >= 0) { walkTo(s, m, to, 'play'); m.state = 'play'; break; }
+      if (s.world.water[k] > -9000 || s.world.occ[k] >= 0) { m.path = findPath(s.world, [m.x, m.z], to, walkCost, 8000) ?? [to]; m.pathI = 0; const pl = m.path; const e = pl[pl.length - 1]; if (!e || Math.hypot(e[0] - to[0], e[1] - to[1]) > 0.3) pl.push([to[0], to[1]]); break; }
     }
   }
   m.anim = 'walk';
   const arrived = moveAlong(m, dt);
-  if (arrived) { m.anim = 'idle'; m.path = null; }
+  if (arrived) { m.anim = 'idle'; m.path = null; m.navTo = undefined; }
   return !arrived;
 }
 

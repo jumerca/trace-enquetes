@@ -37,6 +37,8 @@ export interface Agent {
   x: number; z: number; yaw: number;
   state: string; timer: number;
   path: P2[] | null; pathI: number; speed: number;
+  /** cible du trajet en cours (évite de recalculer un chemin qui s'arrête avant la cible) */
+  navTo?: P2;
   after?: string;
   anim: Anim; animT: number;
   vehicle?: number;

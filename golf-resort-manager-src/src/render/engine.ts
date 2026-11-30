@@ -54,8 +54,8 @@ export class Engine {
 
   constructor(private canvas: HTMLCanvasElement, s: GameState, quality: Quality) {
     this.s = s; this.quality = quality; this.envId = s.envId;
-    this.renderer = new THREE.WebGLRenderer({ canvas, antialias: quality !== 'eco', powerPreference: 'high-performance', preserveDrawingBuffer: false });
-    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, quality === 'ultra' ? 2 : quality === 'balanced' ? 1.5 : 1));
+    this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance', preserveDrawingBuffer: false });
+    this.renderer.setPixelRatio(this.pixelRatio());
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
     this.renderer.toneMappingExposure = 1.05;
@@ -151,6 +151,31 @@ export class Engine {
     return g;
   }
 
+  /** résolution de rendu : celle de l'écran (plafonnée), réduite automatiquement si l'appareil n'arrive pas à suivre */
+  private resScale = 1;
+  private perf = { t: 0, n: 0, good: 0, cool: 0 };
+  private pixelRatio() {
+    const dpr = window.devicePixelRatio || 1;
+    const cap = this.quality === 'ultra' ? 2.5 : this.quality === 'balanced' ? 2 : 1.5;
+    const base = Math.min(dpr, cap);
+    return Math.max(Math.min(1, base), base * this.resScale);
+  }
+  private adaptResolution(dt: number) {
+    const P = this.perf;
+    if (document.hidden || dt <= 0 || dt >= 0.25) return;
+    P.t += dt; P.n++;
+    if (P.t < 1.5) return;
+    const fps = P.n / P.t;
+    P.t = 0; P.n = 0;
+    if (P.cool > 0) { P.cool--; return; }
+    const before = this.renderer.getPixelRatio();
+    if (fps < 42 && this.resScale > 0.5) { this.resScale = Math.max(0.5, this.resScale * 0.82); P.good = 0; }
+    else if (fps > 56) { if (++P.good >= 3 && this.resScale < 1) { this.resScale = Math.min(1, this.resScale * 1.12); P.good = 0; } }
+    else P.good = 0;
+    const r = this.pixelRatio();
+    if (Math.abs(r - before) > 0.01) { this.renderer.setPixelRatio(r); this.resize(); P.cool = 1; }
+  }
+
   resize() {
     const w = this.canvas.clientWidth, h = this.canvas.clientHeight;
     this.renderer.setSize(w, h, false);
@@ -162,7 +187,8 @@ export class Engine {
     this.quality = q;
     this.renderer.shadowMap.enabled = q !== 'eco';
     this.sun.castShadow = q !== 'eco';
-    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, q === 'ultra' ? 2 : q === 'balanced' ? 1.5 : 1));
+    this.resScale = 1;
+    this.renderer.setPixelRatio(this.pixelRatio());
     this.setState(this.s);
     this.resize();
   }
@@ -173,6 +199,7 @@ export class Engine {
     this.realT += dt;
     const s = this.s;
     this.fpsAcc += dt; this.fpsN++;
+    this.adaptResolution(dt);
     if (this.fpsAcc > 1) { this.fps = Math.round(this.fpsN / this.fpsAcc); this.fpsAcc = 0; this.fpsN = 0; }
     // suivi
     if (this.follow) {
@@ -191,20 +218,31 @@ export class Engine {
       } else this.follow = null;
     }
     this.rig.lift = this.follow || this.rig.dist < 20 ? 1.0 : 0.4;
+    const P = Engine.prof, T = P ? () => performance.now() : () => 0;
+    let t0 = T();
+    const mark = (k: string) => { if (!P) return; const t = T(); const e = P[k] ?? (P[k] = []); e.push(t - t0); t0 = t; };
     this.rig.update(dt);
     this.lighting();
+    mark('cam+light');
     // textures et maillages à jour
     this.terrain.rebuild();
     if (s.time.day !== this.lastTex.day || Math.abs(s.snowCover - this.lastTex.snow) > 0.08) { this.terrain.refreshTexture(); this.lastTex.day = s.time.day; this.lastTex.snow = s.snowCover; }
+    mark('terrain');
     this.veg.update();
     this.syncBuildings();
+    mark('veg+bld');
     this.terrain.uniforms.uTime.value = this.realT;
     this.people.update(s, now(s) + (this.realT % 1) * 0);
+    mark('people');
     this.dyn.update(s, this.realT, this.follow?.kind === 'flight' ? this.follow.id : this.followFlightId(), this.rig.dist);
+    mark('dyn');
     this.selection();
     this.weatherFx(dt);
     this.renderer.render(this.scene, this.rig.cam);
+    mark('render');
   }
+  /** profilage optionnel (outil de mesure) */
+  static prof: Record<string, number[]> | null = null;
 
   private followPos(): { x: number; z: number } | null {
     if (!this.follow) return null;
@@ -243,9 +281,14 @@ export class Engine {
     const day = Math.max(0, Math.min(1, elev * 4.5 + 0.42));
     const sd = new THREE.Vector3(Math.cos(az) * Math.cos(Math.max(0.08, elev)), Math.sin(Math.max(0.08, elev)), Math.sin(az) * Math.cos(Math.max(0.08, elev)) * 0.6 + 0.3).normalize();
     const t = this.rig.target;
-    const span = Math.max(60, Math.min(520, this.rig.dist * 1.1));
-    this.sun.position.set(t.x + sd.x * 900, t.y + sd.y * 900, t.z + sd.z * 900);
-    this.sun.target.position.copy(t);
+    // zone d'ombre par paliers et centre calé sur la grille des texels : pas de scintillement quand la caméra bouge
+    const span = Math.min(520, 60 * Math.pow(1.3, Math.ceil(Math.log(Math.max(60, this.rig.dist * 1.1) / 60) / Math.log(1.3))));
+    const texel = (2 * span) / this.sun.shadow.mapSize.x;
+    const fwd = sd.clone().negate(), right = new THREE.Vector3().crossVectors(fwd, new THREE.Vector3(0, 1, 0)).normalize(), upv = new THREE.Vector3().crossVectors(right, fwd);
+    const cr = Math.round(t.dot(right) / texel) * texel, cu = Math.round(t.dot(upv) / texel) * texel, cf = t.dot(fwd);
+    const tc = right.multiplyScalar(cr).add(upv.multiplyScalar(cu)).add(fwd.multiplyScalar(cf));
+    this.sun.position.set(tc.x + sd.x * 900, tc.y + sd.y * 900, tc.z + sd.z * 900);
+    this.sun.target.position.copy(tc);
     const sc = this.sun.shadow.camera as THREE.OrthographicCamera;
     if (sc.right !== span) { sc.left = -span; sc.right = span; sc.top = span; sc.bottom = -span; sc.near = 100; sc.far = 2200; sc.updateProjectionMatrix(); }
     const warm = Math.max(0, 1 - elev * 2.5);

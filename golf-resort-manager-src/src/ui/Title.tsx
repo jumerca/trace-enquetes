@@ -21,17 +21,25 @@ export function Title({ onNew, onLoad, onContinue }: { onNew: () => void; onLoad
       try {
         const s = newGame({ envId: 'campagne', seed: 2027, name: 'Démo', mode: 'sandbox' });
         while (s.time.sec < 10.2 * 3600) step(s, 2);
+        // vitrine : belle journée sans pluie ni brouillard
+        for (const w of s.weather) Object.assign(w, { kind: 'sun', rain: 0, storm: null, snow: false, fogMorning: false, windBase: Math.min(w.windBase, 3), tMax: Math.max(w.tMax, 22) });
+        s.wetness = 0; s.snowCover = 0;
         const q = resolveQuality(loadPrefs());
         e = new Engine(cv.current, s, q === 'ultra' ? 'balanced' : q);
         e.resize();
+        if (Engine.prof) (window as unknown as { __eng: Engine }).__eng = e;
         const ch = s.buildings[0];
         const r = e.rig;
-        r.goal.target.set(ch.x, 0, ch.z - 60); r.goal.dist = 360; r.goal.pitch = 0.5;
-        Object.assign(r, { dist: 360, pitch: 0.5 }); r.target.copy(r.goal.target);
-        let a = 0.6;
+        r.goal.target.set(ch.x, 0, ch.z); r.goal.dist = 175; r.goal.pitch = 0.4;
+        Object.assign(r, { dist: 175, pitch: 0.4 }); r.target.copy(r.goal.target);
+        let a = 0.6, last = performance.now();
         const loop = () => {
-          a += 0.0009; r.goal.yaw = a;
-          step(s, 1 / 60 * 3);
+          const t0 = performance.now();
+          const dt = Math.min(0.1, (t0 - last) / 1000); last = t0;
+          // rotation et vie du domaine au rythme du temps réel, quelle que soit la cadence d'affichage
+          a += dt * 0.054; r.goal.yaw = a;
+          step(s, dt * 3);
+          if (Engine.prof) (Engine.prof.sim ??= []).push(performance.now() - t0);
           e!.frame();
           raf = requestAnimationFrame(loop);
         };

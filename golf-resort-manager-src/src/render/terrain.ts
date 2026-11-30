@@ -58,6 +58,10 @@ export class TerrainView {
 varying vec3 vWp;
 uniform sampler2D mA; uniform sampler2D mB; uniform vec3 uFair; uniform vec3 uGreenCol; uniform vec3 uTee; uniform vec3 uDead; uniform vec3 uSand; uniform vec3 uPath; uniform vec3 uRoad; uniform float uSnow;
 float edge(float v, float t){ float w = max(fwidth(v) * 0.8, 0.004); return smoothstep(t - w, t + w, v); }
+// bandes filtrées : transition sur un pixel, fondu vers la moyenne quand elles deviennent plus fines qu'un pixel
+float band(float v){ float w = fwidth(v); float t = abs(fract(v) - 0.5) * 2.0; float b = clamp((t - 0.5) / max(w * 2.0, 1e-4) + 0.5, 0.0, 1.0); return mix(b, 0.5, smoothstep(0.2, 0.45, w)); }
+// atténuation d'un détail de fréquence f (cycles par mètre) selon la taille du pixel au sol
+float lod(float pxm, float f){ return 1.0 - smoothstep(0.3, 0.65, pxm * f); }
 float h21(vec2 p){ p = fract(p * vec2(123.34, 456.21)); p += dot(p, p + 45.32); return fract(p.x * p.y); }
 float vn(vec2 p){ vec2 i = floor(p), f = fract(p); f = f*f*(3.0-2.0*f); return mix(mix(h21(i), h21(i+vec2(1,0)), f.x), mix(h21(i+vec2(0,1)), h21(i+vec2(1,1)), f.x), f.y); }`)
         .replace('#include <map_fragment>', `#include <map_fragment>
@@ -84,9 +88,9 @@ float vn(vec2 p){ vec2 i = floor(p), f = fract(p); f = f*f*(3.0-2.0*f); return m
   vec3 rough = diffuseColor.rgb;
   vec3 fair = mix(uDead, uFair, hk), green = mix(uDead, uGreenCol, hk), tee = mix(uDead, uTee, hk);
   float cAx = dot(vWp.xz, ax), cPx = dot(vWp.xz, px);
-  float fband = step(0.5, fract(cPx / 7.5));                                            // bandes dans l'axe du trou
-  float gband = step(0.5, fract((cAx + cPx) / 5.5)) + step(0.5, fract((cAx - cPx) / 5.5)); // croisillon des greens
-  float tband = step(0.5, fract(cAx / 2.2));
+  float fband = band(cPx / 7.5);                                      // bandes dans l'axe du trou
+  float gband = band((cAx + cPx) / 5.5) + band((cAx - cPx) / 5.5);    // croisillon des greens
+  float tband = band(cAx / 2.2);
   vec3 col = rough;
   col = mix(col, mix(rough, fair, 0.55) * 1.02, firstCut * step(0.02, health));
   col = mix(col, fair * (1.0 + (fband - 0.5) * 0.12 * health), mFair * step(0.02, health) * (1.0 - mTee));
@@ -95,19 +99,19 @@ float vn(vec2 p){ vec2 i = floor(p), f = fract(p); f = f*f*(3.0-2.0*f); return m
   col = mix(col, green * (1.0 + (gband - 1.0) * 0.032 * health), mGreen);
   diffuseColor.rgb = col;
   // grain de l'herbe
-  float blades = vn(vec2(vWp.x * 7.0 + vWp.z * 2.0, vWp.z * 7.0 - vWp.x * 2.0)) * 0.55 + vn(vWp.xz * 19.0) * 0.45;
-  float d0 = vn(vWp.xz * 1.7) * 0.6 + vn(vWp.xz * 5.3) * 0.4;
+  float blades = (vn(vec2(vWp.x * 7.0 + vWp.z * 2.0, vWp.z * 7.0 - vWp.x * 2.0)) - 0.5) * 0.55 * lod(pxm, 7.3) + (vn(vWp.xz * 19.0) - 0.5) * 0.45 * lod(pxm, 19.0) + 0.5;
+  float d0 = (vn(vWp.xz * 1.7) - 0.5) * 0.6 * lod(pxm, 1.7) + (vn(vWp.xz * 5.3) - 0.5) * 0.4 * lod(pxm, 5.3) + 0.5;
   float mowed = max(max(mFair, mGreen), max(mTee, collar));
   diffuseColor.rgb *= 0.96 + d0 * 0.08 * (1.0 - mowed * 0.6) + (blades - 0.5) * 0.14 * near * (1.0 - mowed * 0.7);
   // rebord des bunkers : herbe plus sombre juste autour, ombre portée dans le sable près du bord
   diffuseColor.rgb *= 1.0 - 0.34 * smoothstep(0.12, 0.5 + wob * 0.8, A.b) * (1.0 - mSand);
   float face = 1.0 - smoothstep(0.5, 0.9, A.b);
-  float grain = h21(floor(vWp.xz * 14.0)) - 0.5;
-  float rake = sin(cPx * 9.0 + vn(vWp.xz * 0.8) * 4.0) * 0.5 + 0.5;
+  float grain = (vn(vWp.xz * 9.0) - 0.5) * lod(pxm, 9.0);
+  float rake = (sin(cPx * 9.0 + vn(vWp.xz * 0.8) * 4.0) * 0.5) * lod(pxm, 1.5) + 0.5;
   vec3 sand = uSand * (1.0 - face * 0.28) * (1.0 + grain * 0.08 * near + (rake - 0.5) * 0.06 * near + (d0 - 0.5) * 0.05);
   diffuseColor.rgb = mix(diffuseColor.rgb, sand, mSand);
   // allées : bordure plus sombre, gravier au centre
-  float pebble = h21(floor(vWp.xz * 7.0)) - 0.5;
+  float pebble = (vn(vWp.xz * 6.0) - 0.5) * lod(pxm, 6.0);
   float pcore = smoothstep(0.36, 0.7, A.a);
   vec3 path = uPath * (0.82 + pcore * 0.2) * (1.0 + pebble * 0.18 * near + (d0 - 0.5) * 0.08);
   diffuseColor.rgb = mix(diffuseColor.rgb, path, mPath);
