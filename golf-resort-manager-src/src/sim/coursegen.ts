@@ -3,7 +3,7 @@ import { Rng } from '../core/rng';
 import { Surf } from './surfaces';
 import { World, ownedAt, waterAt, heightAt, NO_WATER, inWorld, sculpt, paintCircle } from './world';
 import { slope, RoadInfo } from './terrain';
-import { plantParkland } from './course';
+import { plantParkland, layPaths } from './course';
 import { Hole, P2, paintHole, paintPath, polyLen, pointAlong, newCondition, dist, clearTrees, paintBlob, autoPar } from './course';
 
 export interface Seg { a: P2; b: P2; r: number }
@@ -236,9 +236,7 @@ export function layoutDomain(w: World, road: RoadInfo, seed: number): Layout {
   plantParkland(w, holes, seed);
   for (const h of holes) h.pin = pinFor(h, rng);
   // chemins : club-house → départ 1, green → départ suivant, green 9 → club-house
-  paintPath(w, [hub[0], hub[1] - 34], holes[0].tee);
-  for (let i = 0; i < holes.length - 1; i++) paintPath(w, holes[i].green, holes[i + 1].tee);
-  paintPath(w, holes[holes.length - 1].green, [hub[0], hub[1] - 34]);
+  layPaths(w, holes, [hub[0], hub[1] - 34], [hub[0], hub[1] - 34]);
   paintPath(w, [hub[0], hub[1] - 30], [practice.x, practice.z]);
   // putting green d'entraînement
   sculpt(w, putting[0], putting[1], 16, 'flatten', 0.8, heightAt(w, putting[0], putting[1]));

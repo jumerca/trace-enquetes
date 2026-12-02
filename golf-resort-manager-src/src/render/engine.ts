@@ -9,7 +9,7 @@ import { buildingModel, rangeDecor, baseHeight } from './buildings3d';
 import { PeopleView } from './people';
 import { DynamicView } from './dynamic';
 import { CameraRig, CamMode } from './camera';
-import { sunTimes } from '../sim/calendar';
+import { sunTimes, season } from '../sim/calendar';
 import { currentConditions } from '../sim/weather';
 import { envById } from '../data/environments';
 import { now, holeAt } from '../sim/flights';
@@ -50,7 +50,7 @@ export class Engine {
   fps = 60;
   private fpsAcc = 0; private fpsN = 0;
   private envId: string;
-  private lastTex = { day: -1, rev: -1, snow: 0 };
+  private lastTex = { day: -1, rev: -1, snow: 0, season: '', t: 0, cond: 0 };
 
   constructor(private canvas: HTMLCanvasElement, s: GameState, quality: Quality) {
     this.s = s; this.quality = quality; this.envId = s.envId;
@@ -115,7 +115,7 @@ export class Engine {
     const env = envById(s.envId);
     (this.scene.fog as THREE.Fog).color.set(env.palette.fog);
     this.syncBuildings();
-    this.lastTex = { day: s.time.day, rev: -1, snow: s.snowCover };
+    this.lastTex = { day: s.time.day, rev: -1, snow: s.snowCover, season: season(s.time.day), t: 0, cond: 0 };
   }
 
   private syncBuildings() {
@@ -226,7 +226,15 @@ export class Engine {
     mark('cam+light');
     // textures et maillages à jour
     this.terrain.rebuild();
-    if (s.time.day !== this.lastTex.day || Math.abs(s.snowCover - this.lastTex.snow) > 0.08) { this.terrain.refreshTexture(); this.lastTex.day = s.time.day; this.lastTex.snow = s.snowCover; }
+    // couleurs : reconstruites seulement au changement de saison ou de neige ; santé du gazon mise à jour à part
+    const se = season(s.time.day);
+    if (se !== this.lastTex.season || Math.abs(s.snowCover - this.lastTex.snow) > 0.08) { this.terrain.refreshTexture(); this.lastTex.season = se; this.lastTex.snow = s.snowCover; this.lastTex.day = s.time.day; }
+    else if (this.realT - this.lastTex.t > 0.5) {
+      this.lastTex.t = this.realT;
+      let ck = s.time.day * 1e6;
+      for (const h of s.holes) ck += h.cond.fairway * 3.1 + h.cond.green * 7.3 + ((h as { mowed?: number }).mowed ?? 0) * 13.7 + h.id;
+      if (Math.abs(ck - this.lastTex.cond) > 0.4) { this.terrain.refreshHealth(); this.lastTex.cond = ck; }
+    }
     mark('terrain');
     this.veg.update();
     this.syncBuildings();

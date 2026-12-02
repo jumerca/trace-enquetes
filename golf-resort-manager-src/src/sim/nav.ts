@@ -1,5 +1,5 @@
 // Recherche de chemin A* sur la grille de 4 m (piétons et machines), avec lissage par ligne de vue.
-import { World, N, CELL, walkCost, NO_WATER, occVersion } from './world';
+import { World, N, CELL, walkCost, NO_WATER, occVersion, isBridge } from './world';
 import type { P2 } from './course';
 
 const SIZE = N * N;
@@ -43,7 +43,8 @@ export type CostFn = (w: World, i: number, j: number) => number;
 export const vehicleCost: CostFn = (w, i, j) => {
   if (i < 0 || j < 0 || i >= N || j >= N) return Infinity;
   const k = j * N + i;
-  if (w.occ[k] >= 0 || w.water[k] !== NO_WATER || w.trees[k]) return Infinity;
+  if (w.occ[k] >= 0 || w.trees[k]) return Infinity;
+  if (w.water[k] !== NO_WATER) return isBridge(w, i, j) ? 1 : Infinity;
   return 1;
 };
 
@@ -108,7 +109,7 @@ const compCache = new Map<CostFn, { w: World; key: string; comp: Int32Array }>()
 const queue = new Int32Array(SIZE);
 function components(w: World, cost: CostFn): Int32Array | null {
   if (cost !== walkCost && cost !== vehicleCost) return null;
-  const key = `${occVersion.get(w) ?? 0}:${w.rev.water}:${w.rev.height}:${cost === vehicleCost ? w.rev.trees : 0}`;
+  const key = `${occVersion.get(w) ?? 0}:${w.rev.water}:${w.rev.height}:${w.rev.surf}:${cost === vehicleCost ? w.rev.trees : 0}`;
   const c = compCache.get(cost);
   if (c && c.w === w && c.key === key) return c.comp;
   const comp = c && c.w === w ? c.comp : new Int32Array(SIZE);

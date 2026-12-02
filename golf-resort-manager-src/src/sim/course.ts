@@ -1,7 +1,7 @@
 // Modèle des trous et parcours, mesure, par automatique, tracé (peinture) d'un trou sur le terrain.
 import { Rng } from '../core/rng';
 import { Surf } from './surfaces';
-import { World, paintCircle, sculpt, heightAt, N, CELL, NO_WATER, SN, SCELL } from './world';
+import { World, paintCircle, sculpt, heightAt, N, CELL, NO_WATER, SN, SCELL, isBridge } from './world';
 
 export type P2 = [number, number];
 
@@ -22,6 +22,8 @@ export interface Hole {
   cond: HoleCondition;
   /** par imposé par l'architecte (sinon automatique) */
   parLock?: boolean;
+  /** côté de l'allée au départ (+1 gauche, -1 droite de l'axe de jeu), fixé au tracé des chemins */
+  side?: number;
 }
 
 export interface Course { id: number; name: string; holes: number[] }
@@ -69,89 +71,177 @@ export function newCondition(v = 78): HoleCondition { return { fairway: v, green
 
 export interface PaintOptions { fairwayW?: number; bunkers?: number; seed?: number; clearTrees?: boolean }
 
-/** trace un trou complet : départ, rough, fairway, avant-green, green, bunkers, avec modelage du relief */
+// ---------------------------------------------------------------- géométrie partagée (simulation, rendu, mobilier)
+export type TeeColor = 'white' | 'yellow' | 'red';
+export interface TeeBox { c: P2; dir: P2; hl: number; hw: number; color: TeeColor }
+export const TEE_COLORS: Record<TeeColor, string> = { white: '#F5F7F2', yellow: '#F2C14E', red: '#D8483E' };
+
+/** direction de jeu au départ */
+export function teeDir(h: Hole): P2 { return norm(sub(h.way[0] ?? h.green, h.tee)); }
+
+/** aires de départ : rectangles alignés sur l'axe du trou (arrière = repères blancs, puis jaunes, puis rouges) */
+export function teeBoxes(h: Hole): TeeBox[] {
+  const d = teeDir(h), px: P2 = [-d[1], d[0]];
+  const first = Math.hypot((h.way[0] ?? h.green)[0] - h.tee[0], (h.way[0] ?? h.green)[1] - h.tee[1]);
+  const lat = (((h.id * 7) % 3) - 1) * 2.2;
+  const specs: [number, number, number, number, TeeColor][] = h.par === 3
+    ? [[0, 0, 4.6, 4.0, 'white'], [15, lat, 4.0, 3.6, 'yellow'], [27, -lat * 0.6, 3.4, 3.2, 'red']]
+    : [[0, 0, 5.4, 4.4, 'white'], [21, lat, 4.8, 4.0, 'yellow'], [41, -lat * 0.7, 4.0, 3.6, 'red']];
+  return specs.filter(([off]) => off < first * 0.25 + 4).map(([off, l, hl, hw, color]) => ({ c: [h.tee[0] + d[0] * off + px[0] * l, h.tee[1] + d[1] * off + px[1] * l] as P2, dir: d, hl, hw, color }));
+}
+
+/** forme du green : ellipse principale orientée vers l'approche + un lobe (green en poire ou en haricot) */
+export interface Ell { c: P2; ax: P2; ra: number; rb: number }
+export function greenShape(h: Hole): Ell[] {
+  const pl = route(h);
+  const appr = norm(sub(pl[pl.length - 2], h.green)); // vers le départ
+  const r = new Rng(h.id * 7919 + 13);
+  const main: Ell = { c: h.green, ax: appr, ra: h.greenR * 1.12, rb: h.greenR * 0.84 };
+  const side = r.chance(0.5) ? 1 : -1, ang = Math.PI - side * r.range(0.5, 1.2); // lobe vers l'arrière, d'un côté
+  const v: P2 = [appr[0] * Math.cos(ang) - appr[1] * Math.sin(ang), appr[0] * Math.sin(ang) + appr[1] * Math.cos(ang)];
+  const lr = h.greenR * r.range(0.58, 0.72), off = h.greenR * 0.85;
+  const lobe: Ell = { c: [h.green[0] + v[0] * off, h.green[1] + v[1] * off], ax: [-v[1], v[0]], ra: lr * 1.15, rb: lr };
+  return [main, lobe];
+}
+/** distance signée approximative au bord d'une union d'ellipses (négative à l'intérieur), en mètres */
+export function ellDist(es: Ell[], p: P2) {
+  let best = Infinity;
+  for (const e of es) {
+    const dx = p[0] - e.c[0], dz = p[1] - e.c[1];
+    const u = dx * e.ax[0] + dz * e.ax[1], v = -dx * e.ax[1] + dz * e.ax[0];
+    const k = Math.hypot(u / e.ra, v / e.rb);
+    best = Math.min(best, (k - 1) * Math.min(e.ra, e.rb));
+  }
+  return best;
+}
+/** côté (+1 gauche / -1 droite de l'axe de jeu) où se trouve un point de référence */
+export function sideOf(origin: P2, dir: P2, p: P2) { return dir[0] * (p[1] - origin[1]) - dir[1] * (p[0] - origin[0]) >= 0 ? 1 : -1; }
+
+/** emplacements du mobilier d'un départ, du côté d'où arrivent les joueurs (allée) */
+export function teeFurniture(h: Hole, from?: P2) {
+  const boxes = teeBoxes(h), back = boxes[0], d = back.dir;
+  const side = h.side ?? (from ? sideOf(back.c, d, from) : 1), px: P2 = [-d[1] * side, d[0] * side];
+  const at = (along: number, lat: number): P2 => [back.c[0] + d[0] * along + px[0] * lat, back.c[1] + d[1] * along + px[1] * lat];
+  const lat = back.hw + 4.2;
+  return {
+    side,
+    sign: at(-back.hl - 1.5, back.hw * 0.4),     // borne du trou derrière le départ arrière, visible en arrivant
+    bench: at(-1.0, lat + 0.8),
+    washer: at(2.4, lat - 0.4),
+    bin: at(3.6, lat - 0.4),
+    pathIn: at(-2, lat + 5),                      // point d'arrivée de l'allée
+    yaw: Math.atan2(px[0], px[1]),                // le banc regarde le départ
+  };
+}
+
+/** point de l'allée à côté du green, du côté de l'allée du trou */
+export function greenSide(h: Hole): P2 {
+  const pl = route(h), d = norm(sub(h.green, pl[pl.length - 2])), side = h.side ?? 1;
+  const px: P2 = [-d[1] * side, d[0] * side];
+  return [h.green[0] + px[0] * (h.greenR + 13) - d[0] * h.greenR * 0.2, h.green[1] + px[1] * (h.greenR + 13) - d[1] * h.greenR * 0.2];
+}
+
+/** réseau d'allées : arrivée au départ (côté mobilier), le long du trou jusqu'au green, puis vers le départ suivant */
+export function layPaths(w: World, holes: Hole[], start: P2, end: P2) {
+  let prev = start;
+  for (const h of holes) {
+    const back = teeBoxes(h)[0];
+    h.side = sideOf(back.c, back.dir, prev);
+    const f = teeFurniture(h);
+    paintPath(w, prev, f.pathIn);
+    const gs = greenSide(h);
+    paintPath(w, f.pathIn, gs);
+    prev = gs;
+  }
+  paintPath(w, prev, end);
+}
+
+/** trace un trou complet : départs en plateformes, rough, fairway, avant-green, green, bunkers stratégiques */
 export function paintHole(w: World, h: Hole, opt: PaintOptions = {}) {
   const rng = new Rng((opt.seed ?? 7) + h.id * 977);
   const pl = route(h), len = polyLen(pl);
-  const fw = opt.fairwayW ?? (h.par === 3 ? 0 : 30 + rng.range(-2, 6));
+  const fw = opt.fairwayW ?? (h.par === 3 ? 0 : 32 + rng.range(-3, 6));
   const keep = [Surf.Water, Surf.Road, Surf.Parking];
   const ph = rng.range(0, 6.28);
-  // terrain : green modelé (légère pente conservée, plateau surélevé), départs en plateformes
+  const shape = greenShape(h);
+  const boxes = teeBoxes(h);
+  // relief : green en plateau légèrement surélevé (pente conservée), départs en plateformes
   const gh = heightAt(w, h.green[0], h.green[1]);
-  sculpt(w, h.green[0], h.green[1], h.greenR + 7, 'flatten', 0.7, gh + 0.45);
-  sculpt(w, h.green[0], h.green[1], h.greenR + 12, 'smooth', 0.7);
-  const dir = norm(sub(pl[1], pl[0]));
-  const th = heightAt(w, h.tee[0], h.tee[1]);
-  for (const off of [0, 16]) sculpt(w, h.tee[0] + dir[0] * off, h.tee[1] + dir[1] * off, 10, 'flatten', 1, th + 0.45);
-  sculpt(w, h.tee[0] + dir[0] * 8, h.tee[1] + dir[1] * 8, 20, 'smooth', 0.35);
-  // rough : couloir de jeu aux bords irréguliers
-  for (let d = -6; d <= len + 8; d += 4) {
-    const [x, z] = pointAlong(pl, Math.max(0, Math.min(len, d)));
-    const r = 21 + 4 * Math.sin(d / 31 + ph) + 2.5 * Math.sin(d / 11 + ph * 2);
-    paintCircle(w, x, z, r, Surf.Rough, { keep: [...keep, Surf.Green, Surf.Fairway, Surf.Tee, Surf.Bunker, Surf.Fringe, Surf.Path] });
-    if (opt.clearTrees !== false) clearTrees(w, x, z, r - 5);
+  for (const e of shape) sculpt(w, e.c[0], e.c[1], Math.max(e.ra, e.rb) + 5, 'flatten', 0.65, gh + 0.5);
+  sculpt(w, h.green[0], h.green[1], h.greenR + 14, 'smooth', 0.6);
+  for (const b of boxes) {
+    const bh = heightAt(w, b.c[0], b.c[1]);
+    sculpt(w, b.c[0], b.c[1], Math.max(b.hl, b.hw) + 2.5, 'flatten', 1, bh + 0.35);
   }
-  // fairway : plus large dans la zone de réception, se resserre devant le green
-  const approachEnd = len - h.greenR - 1;
+  // rough : couloir de jeu aux bords irréguliers
+  for (let d = -10; d <= len + 10; d += 4) {
+    const [x, z] = pointAlong(pl, Math.max(0, Math.min(len, d)));
+    const r = 23 + 4 * Math.sin(d / 31 + ph) + 2.5 * Math.sin(d / 11 + ph * 2);
+    paintCircle(w, x, z, r, Surf.Rough, { keep: [...keep, Surf.Green, Surf.Fairway, Surf.Tee, Surf.Bunker, Surf.Fringe, Surf.Path] });
+    if (opt.clearTrees !== false) clearTrees(w, x, z, r - 3);
+  }
+  // fairway : commence après la zone de carry, s'élargit à la réception, se resserre et entre dans le green
+  const approachEnd = len - h.greenR * 0.9;
+  const land = Math.min(len - 110, rng.range(215, 245));
   if (fw > 0) {
-    const start = Math.min(len * 0.3, 85 + rng.range(0, 30));
-    const land = Math.min(len - 90, rng.range(215, 250));
+    const start = Math.min(len * 0.32, 80 + rng.range(0, 30));
     for (let d = start; d <= approachEnd; d += 2) {
       const [x, z] = pointAlong(pl, d);
-      const bell = Math.exp(-(((d - land) / 55) ** 2));
-      const neck = d > approachEnd - 45 ? 0.72 + 0.28 * ((approachEnd - d) / 45) : 1;
-      const taper = Math.min(1, (d - start) / 22) * 0.5 + 0.5;
-      const r = (fw / 2) * (0.84 + 0.24 * bell + 0.07 * Math.sin(d / 23 + ph)) * neck * taper;
-      // léger serpentement latéral
+      const bell = Math.exp(-(((d - land) / 60) ** 2));
+      const toGreen = approachEnd - d;
+      const neck = toGreen < 60 ? 0.62 + 0.38 * (toGreen / 60) : 1;
+      const taper = Math.min(1, (d - start) / 26) * 0.45 + 0.55;
+      const r = (fw / 2) * (0.82 + 0.26 * bell + 0.07 * Math.sin(d / 23 + ph)) * neck * taper;
       const seg = projectOnRoute(pl, [x, z]).seg, sd = norm(sub(pl[seg + 1], pl[seg]));
-      const sway = Math.sin(d / 47 + ph) * fw * 0.12;
+      const sway = Math.sin(d / 47 + ph) * fw * 0.12 * Math.min(1, toGreen / 50);
       paintCircle(w, x - sd[1] * sway, z + sd[0] * sway, r, Surf.Fairway, { keep: [...keep, Surf.Tee] });
     }
   } else {
-    const [x, z] = pointAlong(pl, len - h.greenR - 9);
-    paintCircle(w, x, z, 8, Surf.Fairway, { keep });
+    // par 3 : petit tablier tondu devant le green
+    for (let d = len - h.greenR - 22; d <= approachEnd; d += 2) { const [x, z] = pointAlong(pl, d); paintCircle(w, x, z, 7.5, Surf.Fairway, { keep }); }
   }
-  // avant-green et green : ovale orienté vers l'approche
-  const appr = norm(sub(pl[pl.length - 2], h.green));
-  paintOval(w, h.green, appr, h.greenR * 1.12 + 2.4, h.greenR * 0.9 + 2.4, Surf.Fringe, h.id + 1, keep);
-  paintOval(w, h.green, appr, h.greenR * 1.12, h.greenR * 0.9, Surf.Green, h.id + 2, keep);
-  clearTrees(w, h.green[0], h.green[1], h.greenR + 16);
-  // départs : deux plateformes rectangulaires (arrière / avant)
-  for (const off of [0, 16]) paintRect(w, h.tee[0] + dir[0] * off, h.tee[1] + dir[1] * off, dir, 6, 4.2, Surf.Tee, keep);
-  clearTrees(w, h.tee[0], h.tee[1], 16);
-  // bunkers de green en haricot, collés à l'avant-green
-  const nb = opt.bunkers ?? (h.par === 3 ? 2 : rng.int(1, 3));
-  for (let b = 0; b < nb; b++) {
-    const side = b % 2 === 0 ? 1 : -1;
-    const ang = side * rng.range(0.55, 1.7);
+  // avant-green (1,8 m) puis green
+  paintEll(w, shape, 1.8, Surf.Fringe, keep);
+  paintEll(w, shape, 0, Surf.Green, keep);
+  clearTrees(w, h.green[0], h.green[1], h.greenR + 18);
+  for (const b of boxes) { paintRect(w, b.c[0], b.c[1], b.dir, b.hl, b.hw, Surf.Tee, keep); clearTrees(w, b.c[0], b.c[1], 13); }
+  // bunkers de green : collés à l'avant-green, aux angles d'attaque (avant-gauche / avant-droit / côtés / arrière)
+  const appr = shape[0].ax;
+  const nb = opt.bunkers ?? (h.par === 3 ? rng.int(2, 3) : rng.int(1, 3));
+  const angs = [rng.range(0.45, 0.8), -rng.range(0.45, 0.8), rng.range(1.3, 1.8) * (rng.chance(0.5) ? 1 : -1), Math.PI].slice(0, nb);
+  for (const ang of angs) {
     const ca = Math.cos(ang), sa = Math.sin(ang);
     const v: P2 = [appr[0] * ca - appr[1] * sa, appr[0] * sa + appr[1] * ca];
-    const R = h.greenR + 6.5;
-    kidney(w, [h.green[0] + v[0] * R, h.green[1] + v[1] * R], [-v[1], v[0]], rng.range(4.5, 6.5), rng, keep);
+    // bord du green dans cette direction
+    let r0 = h.greenR * 0.5;
+    while (r0 < h.greenR * 2.5 && ellDist(shape, [h.green[0] + v[0] * r0, h.green[1] + v[1] * r0]) < 0) r0 += 0.5;
+    const br = rng.range(4.6, 6.4);
+    const R = r0 + 1.8 + 1.2 + br * 0.7;
+    bunker(w, [h.green[0] + v[0] * R, h.green[1] + v[1] * R], [-v[1], v[0]], br, rng, keep, v);
   }
-  // bunkers de fairway dans la zone de réception
-  if (h.par >= 4 && rng.chance(0.8)) {
-    const d = Math.min(len - 120, rng.range(205, 245));
-    const [x, z] = pointAlong(pl, d);
-    const seg = projectOnRoute(pl, [x, z]).seg;
-    const sd = norm(sub(pl[seg + 1], pl[seg]));
-    const side = rng.chance(0.5) ? 1 : -1;
-    const off = fw / 2 + 3;
-    kidney(w, [x - sd[1] * side * off, z + sd[0] * side * off], sd, rng.range(5.5, 8), rng, keep);
+  // bunkers de fairway : dans la zone de réception, en mordant sur le bord, côté extérieur du dogleg
+  if (h.par >= 4) {
+    const turn = h.way.length ? sideOf(pl[0], norm(sub(pl[1], pl[0])), pl[2] ?? h.green) : (rng.chance(0.5) ? 1 : -1);
+    const place = (d: number, side: number, r: number) => {
+      const [x, z] = pointAlong(pl, d);
+      const seg = projectOnRoute(pl, [x, z]).seg, sd = norm(sub(pl[seg + 1], pl[seg]));
+      const off = fw / 2 - r * 0.15;
+      bunker(w, [x - sd[1] * side * off, z + sd[0] * side * off], sd, r, rng, keep, [-sd[1] * side, sd[0] * side]);
+    };
+    if (rng.chance(0.85)) place(land + rng.range(-5, 15), -turn, rng.range(6.5, 9));
+    if (rng.chance(0.45)) place(land - rng.range(25, 40), turn, rng.range(5.5, 7));
+    if (h.par === 5 && len > 420) place(len - rng.range(95, 120), rng.chance(0.5) ? 1 : -1, rng.range(6, 8));
   }
 }
 
-function paintOval(w: World, c: P2, ax: P2, ra: number, rb: number, s: Surf, seed: number, keep: Surf[]) {
-  const R = Math.max(ra, rb) * 1.3;
+/** peint une union d'ellipses dilatée de m mètres */
+function paintEll(w: World, es: Ell[], m: number, s: Surf, keep: Surf[]) {
+  let R = 0; for (const e of es) R = Math.max(R, Math.hypot(e.c[0] - es[0].c[0], e.c[1] - es[0].c[1]) + Math.max(e.ra, e.rb) + m + 2);
+  const c = es[0].c;
   const i0 = Math.max(0, Math.floor((c[0] - R) / SCELL)), i1 = Math.min(SN - 1, Math.floor((c[0] + R) / SCELL));
   const j0 = Math.max(0, Math.floor((c[1] - R) / SCELL)), j1 = Math.min(SN - 1, Math.floor((c[1] + R) / SCELL));
-  const p1 = (seed * 1.7) % 6.28, p2 = (seed * 0.9) % 6.28;
   for (let j = j0; j <= j1; j++) for (let i = i0; i <= i1; i++) {
-    const dx = (i + 0.5) * SCELL - c[0], dz = (j + 0.5) * SCELL - c[1];
-    const u = dx * ax[0] + dz * ax[1], v = -dx * ax[1] + dz * ax[0];
-    const a = Math.atan2(v, u);
-    const k = 1 + 0.08 * Math.sin(2 * a + p1) + 0.06 * Math.sin(3 * a + p2);
-    if ((u / (ra * k)) ** 2 + (v / (rb * k)) ** 2 > 1) continue;
+    if (ellDist(es, [(i + 0.5) * SCELL, (j + 0.5) * SCELL]) > m) continue;
     const q = j * SN + i;
     if (keep.includes(w.surf[q]) || w.water[(j >> 1) * N + (i >> 1)] !== NO_WATER) continue;
     w.surf[q] = s;
@@ -159,17 +249,22 @@ function paintOval(w: World, c: P2, ax: P2, ra: number, rb: number, s: Surf, see
   w.rev.surf++;
 }
 
-/** bunker en haricot : deux ou trois lobes alignés, creusé avec un rebord */
-function kidney(w: World, c: P2, t: P2, r: number, rng: Rng, keep: Surf[]) {
-  const lobes = rng.chance(0.5) ? 3 : 2;
+/** bunker : deux ou trois lobes alignés sur t, creusé, avec la face relevée du côté du green (face) */
+function bunker(w: World, c: P2, t: P2, r: number, rng: Rng, keep: Surf[], face: P2) {
+  const lobes = rng.chance(0.55) ? 3 : 2;
   const pts: [number, number, number][] = [];
   for (let k = 0; k < lobes; k++) {
-    const u = (k - (lobes - 1) / 2) * r * 0.85;
-    const bend = (k === 1 && lobes === 3 ? -0.35 : 0.15) * r;
-    pts.push([c[0] + t[0] * u - t[1] * bend, c[1] + t[1] * u + t[0] * bend, r * (k === Math.floor(lobes / 2) ? 1 : rng.range(0.7, 0.9))]);
+    const u = (k - (lobes - 1) / 2) * r * 0.9;
+    const bend = (lobes === 3 && k === 1 ? 0.3 : -0.1) * r; // léger croissant qui épouse le green
+    pts.push([c[0] + t[0] * u + face[0] * bend, c[1] + t[1] * u + face[1] * bend, r * (k === Math.floor(lobes / 2) ? 1 : rng.range(0.68, 0.88))]);
   }
-  for (const [x, z, rr] of pts) sculpt(w, x, z, rr + 1.5, 'lower', 1.1);
-  for (const [x, z, rr] of pts) paintCircle(w, x, z, rr, Surf.Bunker, { keep });
+  for (const [x, z] of pts) {
+    if (w.water[Math.floor(z / CELL) * N + Math.floor(x / CELL)] !== NO_WATER) return;
+  }
+  for (const [x, z, rr] of pts) sculpt(w, x, z, rr + 1, 'lower', 0.5);
+  // lèvre relevée côté green
+  for (const [x, z, rr] of pts) sculpt(w, x + face[0] * (rr + 1), z + face[1] * (rr + 1), rr * 0.6, 'raise', 0.25);
+  for (const [x, z, rr] of pts) paintCircle(w, x, z, rr, Surf.Bunker, { keep: [...keep, Surf.Green] });
 }
 
 export function clearTrees(w: World, x: number, z: number, r: number) {
@@ -233,7 +328,9 @@ export function paintPath(w: World, a: P2, b: P2, width = 3.4) {
     const p = pl[i], q = pl[i + 1], L = Math.hypot(q[0] - p[0], q[1] - p[1]);
     for (let d = 0; d <= L; d += 0.8) {
       const x = p[0] + ((q[0] - p[0]) * d) / Math.max(L, 1e-6), z = p[1] + ((q[1] - p[1]) * d) / Math.max(L, 1e-6);
-      paintCircle(w, x, z, width / 2, Surf.Path, { only });
+      const ci = Math.floor(x / CELL), cj = Math.floor(z / CELL);
+      const wet = ci >= 0 && cj >= 0 && ci < N && cj < N && w.water[cj * N + ci] !== NO_WATER;
+      paintCircle(w, x, z, width / 2, Surf.Path, wet ? { keep: [Surf.Road, Surf.Parking, Surf.Green, Surf.Tee, Surf.Bunker] } : { only });
       clearTrees(w, x, z, 2.5);
     }
   }
@@ -247,13 +344,21 @@ function routeAround(w: World, a: P2, b: P2): P2[] {
   const g = new Float32Array(W * H).fill(Infinity), came = new Int32Array(W * H).fill(-1), done = new Uint8Array(W * H);
   const cost = (i: number, j: number) => {
     const k = j * N + i;
-    if (w.water[k] !== NO_WATER || w.occ[k] >= 0) return Infinity;
+    if (w.occ[k] >= 0) return Infinity;
+    if (w.water[k] !== NO_WATER) return isBridge(w, i, j) ? 0.6 : 26; // passerelle : franchissement court privilégié
     const sf = w.surf[(j * 2 + 1) * SN + i * 2 + 1];
     if (sf === Surf.Path) return 0.6;
     if (sf === Surf.Green || sf === Surf.Tee || sf === Surf.Bunker || sf === Surf.Fringe) return 40;
     if (sf === Surf.Fairway) return 14;
     if (sf === Surf.Road || sf === Surf.Parking) return 0.8;
-    return w.trees[k] ? 4 : 1.2;
+    // l'allée se tient à distance des surfaces de jeu (hors de la ligne de jeu)
+    let near = 0;
+    for (let b = -2; b <= 2 && !near; b += 2) for (let a = -2; a <= 2; a += 2) {
+      const q = (Math.min(SN - 1, Math.max(0, (j + b) * 2 + 1))) * SN + Math.min(SN - 1, Math.max(0, (i + a) * 2 + 1));
+      const t = w.surf[q];
+      if (t === Surf.Fairway || t === Surf.Green || t === Surf.Tee || t === Surf.Bunker || t === Surf.Fringe) { near = 1; break; }
+    }
+    return (w.trees[k] ? 4 : 1.2) + near * 2.5;
   };
   const idx = (i: number, j: number) => (j - lo[1]) * W + (i - lo[0]);
   const open: [number, number][] = [];
@@ -292,7 +397,8 @@ export const sub = (a: P2, b: P2): P2 => [a[0] - b[0], a[1] - b[1]];
 export const norm = (a: P2): P2 => { const l = Math.hypot(a[0], a[1]) || 1; return [a[0] / l, a[1] / l]; };
 export const dist = (a: P2, b: P2) => Math.hypot(a[0] - b[0], a[1] - b[1]);
 
-/** plantations de lisière : bosquets entre les trous (parcours de type parc), hors couloirs de jeu */
+/** plantations à la manière d'un parcours de parc : bosquets en lisière des couloirs, rideau derrière les greens,
+ *  bouquets à l'intérieur des doglegs, arbres qui encadrent les départs ; jamais dans les zones de jeu */
 export function plantParkland(w: World, holes: Hole[], seed: number) {
   const hist = new Map<number, number>();
   for (let k = 0; k < w.trees.length; k += 3) if (w.trees[k]) hist.set(w.trees[k], (hist.get(w.trees[k]) ?? 0) + 1);
@@ -300,33 +406,53 @@ export function plantParkland(w: World, holes: Hole[], seed: number) {
   if (!sp.length) return;
   const rng = new Rng(seed ^ 0x7ae5);
   const routes = holes.map(route);
-  const farFromPlay = (x: number, z: number) => {
-    for (const pl of routes) if (projectOnRoute(pl, [x, z]).off < 27) return false;
-    for (const h of holes) if (Math.hypot(h.green[0] - x, h.green[1] - z) < h.greenR + 20 || Math.hypot(h.tee[0] - x, h.tee[1] - z) < 22) return false;
-    return true;
+  const inPlay = (x: number, z: number) => {
+    for (const pl of routes) if (projectOnRoute(pl, [x, z]).off < 27) return true;
+    for (const h of holes) {
+      if (Math.hypot(h.green[0] - x, h.green[1] - z) < h.greenR + 17) return true;
+      for (const b of teeBoxes(h)) if (Math.hypot(b.c[0] - x, b.c[1] - z) < 14) return true;
+    }
+    return false;
   };
-  for (const pl of routes) {
-    const len = polyLen(pl);
-    for (let d = 20; d < len - 10; d += rng.range(12, 22)) {
+  const plant = (x: number, z: number, kind: number) => {
+    const i = Math.floor(x / CELL), j = Math.floor(z / CELL);
+    if (i < 0 || j < 0 || i >= N || j >= N) return;
+    const k = j * N + i;
+    if (w.trees[k] || w.water[k] !== NO_WATER || w.occ[k] >= 0) return;
+    const sf = w.surf[(j * 2 + 1) * SN + i * 2 + 1];
+    if (sf !== Surf.Meadow && sf !== Surf.Rough && sf !== Surf.DeepRough) return;
+    if (inPlay(x, z)) return;
+    w.trees[k] = kind;
+  };
+  const cluster = (cx: number, cz: number, n: number, spread: number) => {
+    const kind = sp[rng.int(0, sp.length - 1)];
+    for (let t = 0; t < n; t++) { const a = rng.range(0, 6.28), r = spread * Math.sqrt(rng.next()); plant(cx + Math.cos(a) * r, cz + Math.sin(a) * r, kind); }
+  };
+  for (const [hi, pl] of routes.entries()) {
+    const h = holes[hi], len = polyLen(pl);
+    // lisières : bosquets de part et d'autre, avec des trouées
+    for (let d = 35; d < len - 15; d += rng.range(24, 38)) {
       const p = pointAlong(pl, d), seg = projectOnRoute(pl, p).seg, sd = norm(sub(pl[seg + 1], pl[seg]));
       for (const side of [-1, 1]) {
-        if (!rng.chance(0.6)) continue;
-        const off = rng.range(31, 42);
-        const cx = p[0] - sd[1] * side * off, cz = p[1] + sd[0] * side * off;
-        const n = rng.int(1, 3), kind = sp[rng.int(0, sp.length - 1)];
-        for (let t = 0; t < n; t++) {
-          const x = cx + rng.range(-5, 5), z = cz + rng.range(-5, 5);
-          const i = Math.floor(x / CELL), j = Math.floor(z / CELL);
-          if (i < 0 || j < 0 || i >= N || j >= N) continue;
-          const k = j * N + i;
-          if (w.trees[k] || w.water[k] !== NO_WATER || w.occ[k] >= 0) continue;
-          const sf = w.surf[(j * 2 + 1) * SN + i * 2 + 1];
-          if (sf !== Surf.Meadow && sf !== Surf.Rough && sf !== Surf.DeepRough) continue;
-          if (!farFromPlay(x, z)) continue;
-          w.trees[k] = kind;
-        }
+        if (!rng.chance(0.7)) continue;
+        const off = rng.range(33, 44);
+        cluster(p[0] - sd[1] * side * off, p[1] + sd[0] * side * off, rng.int(3, 6), rng.range(6, 10));
       }
     }
+    // rideau d'arbres derrière le green (cadre la cible)
+    const gd = norm(sub(h.green, pl[pl.length - 2]));
+    for (let k = -2; k <= 2; k++) {
+      const off = h.greenR + 24 + rng.range(-3, 5);
+      cluster(h.green[0] + gd[0] * off - gd[1] * k * 11, h.green[1] + gd[1] * off + gd[0] * k * 11, 2, 5);
+    }
+    // intérieur des doglegs
+    for (let i = 1; i < pl.length - 1; i++) {
+      const din = norm(sub(pl[i], pl[i - 1])), inside = sideOf(pl[i - 1], din, pl[i + 1]);
+      cluster(pl[i][0] - din[1] * inside * 36, pl[i][1] + din[0] * inside * 36, rng.int(5, 8), 11);
+    }
+    // deux arbres d'ornement qui encadrent le départ arrière
+    const back = teeBoxes(h)[0], td = back.dir;
+    for (const side of [-1, 1]) cluster(back.c[0] - td[0] * 12 - td[1] * side * 17, back.c[1] - td[1] * 12 + td[0] * side * 17, 1, 1);
   }
   w.rev.trees++;
 }

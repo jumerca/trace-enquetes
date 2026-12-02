@@ -3,7 +3,9 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import type { GameState } from '../sim/state';
-import { heightAt } from '../sim/world';
+import { heightAt, N, SN, SCELL, NO_WATER } from '../sim/world';
+import { Surf } from '../sim/surfaces';
+import { teeBoxes, teeFurniture, greenSide, TEE_COLORS, route, polyLen, pointAlong, holeLength } from '../sim/course';
 import { courseHoles } from '../sim/state';
 import { now } from '../sim/flights';
 import { findB, AXES } from '../sim/places';
@@ -184,56 +186,106 @@ export class DynamicView {
       g.userData.hole = h.id;
       this.flags.add(g);
     });
-    // mobilier : banc et lave-balles aux départs, bornes de distance (200 / 150 / 100 m)
+    // aires de départ en relief, repères, mobilier côté allée, bornes de trou, plaques de distance, passerelles
     const furn: THREE.BufferGeometry[] = [];
-    for (const h of holes) {
-      const pl = [h.tee, ...h.way, h.green];
-      const d0 = Math.hypot(pl[1][0] - pl[0][0], pl[1][1] - pl[0][1]) || 1;
-      const fx = (pl[1][0] - pl[0][0]) / d0, fz = (pl[1][1] - pl[0][1]) / d0;
-      const bx = h.tee[0] - fx * 4 + fz * 9, bz = h.tee[1] - fz * 4 - fx * 9, by = heightAt(s.world, bx, bz);
-      const yaw = Math.atan2(fx, fz);
-      const bench = [paint(new THREE.BoxGeometry(1.6, 0.06, 0.42).translate(0, 0.45, 0), '#8A5A3B'), paint(new THREE.BoxGeometry(1.6, 0.36, 0.05).translate(0, 0.72, -0.2), '#8A5A3B'), paint(new THREE.BoxGeometry(0.06, 0.45, 0.4).translate(-0.7, 0.22, 0), '#3A3A3A'), paint(new THREE.BoxGeometry(0.06, 0.45, 0.4).translate(0.7, 0.22, 0), '#3A3A3A')];
-      for (const g of bench) furn.push(g.rotateY(yaw).translate(bx, by, bz));
-      const wx = bx + fx * 2.2, wz = bz + fz * 2.2, wy = heightAt(s.world, wx, wz);
-      furn.push(paint(new THREE.CylinderGeometry(0.04, 0.04, 0.9, 5).translate(wx, wy + 0.45, wz), '#2B2B2B'), paint(new THREE.BoxGeometry(0.25, 0.3, 0.2).translate(wx, wy + 0.95, wz), '#123D2D'));
-      // bornes de distance sur le bord du fairway
-      const len = pl.reduce((a, p, i) => (i ? a + Math.hypot(p[0] - pl[i - 1][0], p[1] - pl[i - 1][1]) : 0), 0);
-      [[200, '#3E6FC6'], [150, '#F5F7F2'], [100, '#E25B4F']].forEach(([m, col]) => {
-        const at = len - (m as number); if (at < 40) return;
-        let acc = 0;
-        for (let i = 1; i < pl.length; i++) {
-          const L = Math.hypot(pl[i][0] - pl[i - 1][0], pl[i][1] - pl[i - 1][1]);
-          if (acc + L >= at) {
-            const t = (at - acc) / L, ux = (pl[i][0] - pl[i - 1][0]) / L, uz = (pl[i][1] - pl[i - 1][1]) / L;
-            const x = pl[i - 1][0] + (pl[i][0] - pl[i - 1][0]) * t + uz * 17, z = pl[i - 1][1] + (pl[i][1] - pl[i - 1][1]) * t - ux * 17;
-            furn.push(paint(new THREE.CylinderGeometry(0.07, 0.07, 0.75, 6).translate(x, heightAt(s.world, x, z) + 0.37, z), col as string));
-            break;
-          }
-          acc += L;
+    const W = s.world;
+    const gy = (x: number, z: number) => heightAt(W, x, z);
+    const quad = (p: number[][], col: string) => {
+      const g = new THREE.BufferGeometry();
+      g.setAttribute('position', new THREE.Float32BufferAttribute([...p[0], ...p[1], ...p[2], ...p[0], ...p[2], ...p[3]], 3));
+      g.computeVertexNormals();
+      return paint(g, col);
+    };
+    const put = (g: THREE.BufferGeometry, x: number, y: number, z: number, yaw = 0) => furn.push(g.rotateY(yaw).translate(x, y, z));
+    holes.forEach((h, hi) => {
+      const boxes = teeBoxes(h);
+      // aires de départ : dalle tondue rayée aux bords nets, talus enherbé
+      for (const b of boxes) {
+        const d = b.dir, px = [-d[1], d[0]];
+        const P = (u: number, v: number, y?: number) => { const x = b.c[0] + d[0] * u + px[0] * v, z = b.c[1] + d[1] * u + px[1] * v; return [x, y ?? gy(x, z), z]; };
+        let top = -Infinity;
+        for (const [u, v] of [[-b.hl, -b.hw], [b.hl, -b.hw], [b.hl, b.hw], [-b.hl, b.hw], [0, 0]]) top = Math.max(top, P(u, v)[1]);
+        top += 0.06;
+        const nb = Math.max(3, Math.round((2 * b.hl) / 1.6));
+        for (let k = 0; k < nb; k++) {
+          const u0 = -b.hl + (k * 2 * b.hl) / nb, u1 = -b.hl + ((k + 1) * 2 * b.hl) / nb;
+          furn.push(quad([P(u0, -b.hw, top), P(u1, -b.hw, top), P(u1, b.hw, top), P(u0, b.hw, top)], k % 2 ? '#80CA5C' : '#79C557'));
         }
+        const m = 1.1, seg = 4;
+        const edge = (ua: number, va: number, ub: number, vb: number) => {
+          for (let k = 0; k < seg; k++) {
+            const t0 = k / seg, t1 = (k + 1) / seg;
+            const a0 = [ua + (ub - ua) * t0, va + (vb - va) * t0], a1 = [ua + (ub - ua) * t1, va + (vb - va) * t1];
+            const o = (p: number[]) => [p[0] + Math.sign(p[0]) * m * (Math.abs(p[0]) >= b.hl - 1e-3 ? 1 : 0), p[1] + Math.sign(p[1]) * m * (Math.abs(p[1]) >= b.hw - 1e-3 ? 1 : 0)];
+            const b0 = o(a0), b1 = o(a1);
+            const g0 = P(b0[0], b0[1]), g1 = P(b1[0], b1[1]); g0[1] -= 0.04; g1[1] -= 0.04;
+            furn.push(quad([P(a0[0], a0[1], top), P(a1[0], a1[1], top), g1, g0], '#5E9E43'));
+          }
+        };
+        edge(-b.hl, -b.hw, b.hl, -b.hw); edge(b.hl, -b.hw, b.hl, b.hw); edge(b.hl, b.hw, -b.hl, b.hw); edge(-b.hl, b.hw, -b.hl, -b.hw);
+        // repères (paire de blocs colorés)
+        for (const sd of [-1, 1]) { const [x, , z] = P(b.hl * 0.2, sd * b.hw * 0.42); put(paint(new THREE.BoxGeometry(0.26, 0.2, 0.26).translate(0, 0.1, 0), TEE_COLORS[b.color]), x, top, z, Math.atan2(d[0], d[1]) + Math.PI / 4); }
+      }
+      // mobilier côté allée (calculé avec le même côté que les chemins)
+      const prev = hi > 0 ? greenSide(holes[hi - 1]) : undefined;
+      const f = teeFurniture(h, prev);
+      const back = boxes[0], d = back.dir;
+      const faceTee = Math.atan2(d[1] * f.side, -d[0] * f.side); // +z du banc vers le départ
+      const bench = [paint(new THREE.BoxGeometry(1.7, 0.07, 0.45).translate(0, 0.45, 0), '#8A5A3B'), paint(new THREE.BoxGeometry(1.7, 0.4, 0.06).translate(0, 0.78, -0.22), '#8A5A3B'),
+        paint(new THREE.BoxGeometry(0.07, 0.45, 0.45).translate(-0.75, 0.22, 0), '#2F3436'), paint(new THREE.BoxGeometry(0.07, 0.45, 0.45).translate(0.75, 0.22, 0), '#2F3436')];
+      for (const g of bench) put(g, f.bench[0], gy(f.bench[0], f.bench[1]), f.bench[1], faceTee);
+      // lave-balles et poubelle
+      put(paint(new THREE.CylinderGeometry(0.045, 0.045, 0.95, 6).translate(0, 0.47, 0), '#2B2B2B'), f.washer[0], gy(f.washer[0], f.washer[1]), f.washer[1]);
+      put(paint(new THREE.BoxGeometry(0.28, 0.34, 0.22).translate(0, 1.08, 0), '#123D2D'), f.washer[0], gy(f.washer[0], f.washer[1]), f.washer[1], faceTee);
+      put(paint(new THREE.CylinderGeometry(0.06, 0.06, 0.1, 6).rotateZ(Math.PI / 2).translate(0.2, 1.12, 0), '#C9A65C'), f.washer[0], gy(f.washer[0], f.washer[1]), f.washer[1], faceTee);
+      put(paint(new THREE.CylinderGeometry(0.24, 0.22, 0.75, 10).translate(0, 0.37, 0), '#1F4A38'), f.bin[0], gy(f.bin[0], f.bin[1]), f.bin[1]);
+      put(paint(new THREE.CylinderGeometry(0.26, 0.26, 0.05, 10).translate(0, 0.77, 0), '#2B2B2B'), f.bin[0], gy(f.bin[0], f.bin[1]), f.bin[1]);
+      // borne du trou : bloc de pierre bas avec plaque (numéro, par, distance)
+      const sy = gy(f.sign[0], f.sign[1]), signYaw = Math.atan2(-d[0], -d[1]); // plaque tournée vers l'arrivée (derrière le départ)
+      put(paint(new THREE.BoxGeometry(1.1, 0.8, 0.32).translate(0, 0.4, 0), '#B8AE9A'), f.sign[0], sy, f.sign[1], signYaw);
+      put(paint(new THREE.BoxGeometry(1.2, 0.08, 0.4).translate(0, 0.84, 0), '#9C9280'), f.sign[0], sy, f.sign[1], signYaw);
+      const c = document.createElement('canvas'); c.width = 128; c.height = 80;
+      const x2 = c.getContext('2d')!;
+      x2.fillStyle = '#123D2D'; x2.fillRect(0, 0, 128, 80);
+      x2.strokeStyle = '#D4AF65'; x2.lineWidth = 4; x2.strokeRect(3, 3, 122, 74);
+      x2.fillStyle = '#F5F7F2'; x2.textAlign = 'center'; x2.textBaseline = 'middle';
+      x2.font = 'bold 40px Outfit, sans-serif'; x2.fillText(String(h.number), 40, 40);
+      x2.font = 'bold 17px Outfit, sans-serif'; x2.fillStyle = '#D4AF65'; x2.fillText(`PAR ${h.par}`, 92, 27);
+      x2.fillStyle = '#F5F7F2'; x2.fillText(`${Math.round(holeLength(h))} m`, 92, 53);
+      const plate = new THREE.Mesh(new THREE.PlaneGeometry(0.92, 0.58), new THREE.MeshLambertMaterial({ map: new THREE.CanvasTexture(c) }));
+      plate.position.set(f.sign[0] - Math.sin(signYaw) * -0.17, sy + 0.42, f.sign[1] - Math.cos(signYaw) * -0.17);
+      plate.rotation.y = signYaw;
+      plate.userData.sign = true;
+      this.flags.add(plate);
+      // plaques de distance au centre du fairway (rouge 100 m, blanc 150 m, bleu 200 m du centre du green)
+      const pl = route(h), len = polyLen(pl);
+      if (h.par >= 4) [[200, '#3E6FC6'], [150, '#F5F7F2'], [100, '#E25B4F']].forEach(([mm, col]) => {
+        const at = len - (mm as number); if (at < 60) return;
+        const p = pointAlong(pl, at);
+        put(paint(new THREE.CylinderGeometry(0.32, 0.32, 0.05, 14).translate(0, 0.02, 0), col as string), p[0], gy(p[0], p[1]), p[1]);
       });
+    });
+    // passerelles en bois sur les allées qui franchissent l'eau
+    for (let j = 0; j < SN; j++) for (let i = 0; i < SN; i++) {
+      if (W.surf[j * SN + i] !== Surf.Path) continue;
+      const wl = W.water[(j >> 1) * N + (i >> 1)];
+      if (wl === NO_WATER) continue;
+      const x = (i + 0.5) * SCELL, z = (j + 0.5) * SCELL, y = wl + 0.75;
+      furn.push(paint(new THREE.BoxGeometry(SCELL + 0.02, 0.14, SCELL + 0.02).translate(x, y, z), '#9A7350'));
+      const isP = (a: number, b2: number) => a >= 0 && b2 >= 0 && a < SN && b2 < SN && W.surf[b2 * SN + a] === Surf.Path;
+      for (const [di, dj] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+        if (isP(i + di, j + dj)) continue;
+        const ex = x + di * SCELL * 0.46, ez = z + dj * SCELL * 0.46;
+        furn.push(paint(new THREE.BoxGeometry(di ? 0.09 : SCELL, 0.08, dj ? 0.09 : SCELL).translate(ex, y + 0.95, ez), '#7B5A3E'));
+        furn.push(paint(new THREE.BoxGeometry(0.1, 0.95, 0.1).translate(ex, y + 0.47, ez), '#7B5A3E'));
+      }
+      if ((i + j) % 3 === 0) furn.push(paint(new THREE.CylinderGeometry(0.12, 0.12, 2.4, 6).translate(x, wl - 0.5, z), '#6B5038'));
     }
-    if (furn.length) { const fm = new THREE.Mesh(mergeGeometries(furn)!, new THREE.MeshLambertMaterial({ vertexColors: true })); fm.castShadow = true; this.flags.add(fm); }
-    // panneaux numérotés aux départs
-    for (const h of holes) {
-      const c = document.createElement('canvas'); c.width = 64; c.height = 64;
-      const x = c.getContext('2d')!;
-      x.fillStyle = '#123D2D'; x.beginPath(); x.arc(32, 32, 30, 0, Math.PI * 2); x.fill();
-      x.strokeStyle = '#D4AF65'; x.lineWidth = 4; x.stroke();
-      x.fillStyle = '#F5F7F2'; x.font = 'bold 30px Outfit, sans-serif'; x.textAlign = 'center'; x.textBaseline = 'middle'; x.fillText(String(h.number), 32, 34);
-      const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: new THREE.CanvasTexture(c), depthTest: true }));
-      sp.scale.set(2.2, 2.2, 1);
-      sp.position.set(h.tee[0] - 6, heightAt(s.world, h.tee[0] - 6, h.tee[1]) + 2.6, h.tee[1]);
-      sp.userData.sign = true;
-      this.flags.add(sp);
-      const post = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.05, 1.6, 5).translate(0, 0.8, 0), new THREE.MeshLambertMaterial({ color: '#7B5A3E' }));
-      post.position.set(h.tee[0] - 6, heightAt(s.world, h.tee[0] - 6, h.tee[1]), h.tee[1]);
-      this.flags.add(post);
-    }
+    if (furn.length) { const fm = new THREE.Mesh(mergeGeometries(furn)!, new THREE.MeshLambertMaterial({ vertexColors: true, side: THREE.DoubleSide })); fm.castShadow = true; fm.receiveShadow = true; this.flags.add(fm); }
   }
 
   update(s: GameState, realTime: number, followFlight: number | null, camDist = 200) {
-    const key = s.holes.map((h) => `${h.id}:${h.tee.join()}:${h.green.join()}`).join('|') + s.world.rev.height;
+    const key = s.holes.map((h) => `${h.id}:${h.tee.join()}:${h.green.join()}:${h.side}`).join('|') + ':' + s.world.rev.height + ':' + s.world.rev.water;
     if (key !== this.holesKey) { this.buildCourse(s); this.holesKey = key; }
     const m = new THREE.Matrix4(), q = new THREE.Quaternion(), v = new THREE.Vector3(), one = new THREE.Vector3(1, 1, 1), up = new THREE.Vector3(0, 1, 0), c = new THREE.Color();
     const wind = currentConditions(s).wind;
@@ -267,21 +319,7 @@ export class DynamicView {
     }
     this.cars.count = nc; this.mowers.count = nm; this.pickers.count = np; this.carts.count = nk;
     for (const mm of [this.cars, this.mowers, this.pickers, this.carts]) { mm.instanceMatrix.needsUpdate = true; if (mm.instanceColor) mm.instanceColor.needsUpdate = true; }
-    // repères de départ (blancs/jaunes/rouges)
-    let nt = 0;
-    const tc = ['#F5F7F2', '#F2C14E', '#E25B4F'];
-    for (const h of holes) {
-      const dx = (h.way[0] ?? h.green)[0] - h.tee[0], dz = (h.way[0] ?? h.green)[1] - h.tee[1], L = Math.hypot(dx, dz) || 1;
-      [0, 7, 14].forEach((off, k) => {
-        for (const side of [-2.2, 2.2]) {
-          if (nt >= 160) return;
-          const x = h.tee[0] + (dx / L) * off - (dz / L) * side, z = h.tee[1] + (dz / L) * off + (dx / L) * side;
-          m.compose(v.set(x, heightAt(s.world, x, z) + 0.15, z), q.identity(), one);
-          this.tees.setMatrixAt(nt, m); this.tees.setColorAt(nt, c.set(tc[k])); nt++;
-        }
-      });
-    }
-    this.tees.count = nt; this.tees.instanceMatrix.needsUpdate = true; if (this.tees.instanceColor) this.tees.instanceColor.needsUpdate = true;
+    this.tees.count = 0;
     // balles
     let nb = 0;
     const t = now(s);

@@ -3,7 +3,7 @@
 import { Rng } from '../core/rng';
 import type { GameState } from './state';
 import { msg, nextId, courseHoles } from './state';
-import { Hole, P2, route, polyLen, pointAlong, paintHole, paintPath, holeLength, newCondition, plantParkland } from './course';
+import { Hole, P2, route, polyLen, pointAlong, paintHole, layPaths, holeLength, newCondition, plantParkland } from './course';
 import { tryLayout, okGround, dry, Seg, pinFor } from './coursegen';
 import { PN, PARCEL, CELL, World } from './world';
 import { AXES, findB, door } from './places';
@@ -102,9 +102,7 @@ export function applyExpansion(s: GameState, plan: ExpansionPlan): string | null
   const added = courseHoles(s).slice(first);
   const ch = findB(s, 'clubhouse');
   const hubDoor: P2 = ch ? door(ch) : s.road.hub;
-  paintPath(w, hubDoor, added[0].tee);
-  for (let i = 0; i < added.length - 1; i++) paintPath(w, added[i].green, added[i + 1].tee);
-  paintPath(w, added[added.length - 1].green, hubDoor);
+  layPaths(w, added, hubDoor, hubDoor);
   plantParkland(w, added, s.seed + s.time.day);
   if (s.mode !== 'sandbox') { spend(s, 'land', plan.landCost); spend(s, 'construction', plan.buildCost); }
   s.rating = undefined;

@@ -3,7 +3,7 @@
 import * as THREE from 'three';
 import type { GameState } from '../sim/state';
 import { N, CELL, WORLD, NO_WATER, hIdx, SN } from '../sim/world';
-import { buildTerrainTexture } from './terrainTex';
+import { buildTerrainTexture, writeTurfHealth, TurfMap } from './terrainTex';
 import { buildMasks, Masks } from './masks';
 import { envById } from '../data/environments';
 
@@ -14,6 +14,7 @@ export class TerrainView {
   tex: THREE.DataTexture;
   texData: Uint8Array;
   texSize: number;
+  turf: TurfMap;
   material: THREE.MeshLambertMaterial;
   chunks: THREE.Mesh[] = [];
   water: THREE.Mesh | null = null;
@@ -32,7 +33,8 @@ export class TerrainView {
   constructor(private s: GameState, quality: 'eco' | 'balanced' | 'ultra') {
     this.step = quality === 'eco' ? 2 : 1;
     this.texSize = quality === 'eco' ? 768 : quality === 'balanced' ? 1024 : 1536;
-    const t = buildTerrainTexture(s, this.texSize);
+    this.turf = { hole: new Int16Array(this.texSize * this.texSize).fill(-1), kind: new Uint8Array(this.texSize * this.texSize) };
+    const t = buildTerrainTexture(s, this.texSize, undefined, this.turf);
     this.texData = t.data;
     this.tex = new THREE.DataTexture(this.texData as Uint8Array<ArrayBuffer>, this.texSize, this.texSize, THREE.RGBAFormat);
     this.tex.colorSpace = THREE.SRGBColorSpace;
@@ -47,8 +49,8 @@ export class TerrainView {
     this.maskA = mtex(mk.a); this.maskB = mtex(mk.b); this.masks = mk;
     const P = envById(s.envId).palette;
     this.terrainU = {
-      mA: { value: this.maskA }, mB: { value: this.maskB }, uSand: { value: new THREE.Color(P.sand).lerp(new THREE.Color('#F4EEDC'), 0.35) }, uPath: { value: new THREE.Color('#BDB3A0') }, uRoad: { value: new THREE.Color('#5E6166') },
-      uSnow: { value: 0 }, uFair: { value: new THREE.Color('#6DBA4B') }, uGreenCol: { value: new THREE.Color('#63CC5B') }, uTee: { value: new THREE.Color('#72C252') }, uDead: { value: new THREE.Color('#A8A05C') },
+      mA: { value: this.maskA }, mB: { value: this.maskB }, uSand: { value: new THREE.Color(P.sand).lerp(new THREE.Color('#D8C595'), 0.5) }, uPath: { value: new THREE.Color('#BDB3A0') }, uRoad: { value: new THREE.Color('#5E6166') },
+      uSnow: { value: 0 }, uFair: { value: new THREE.Color('#7FCB5B') }, uGreenCol: { value: new THREE.Color('#5BC45C') }, uTee: { value: new THREE.Color('#7AC757') }, uDead: { value: new THREE.Color('#A8A05C') },
     };
     this.material.onBeforeCompile = (sh) => {
       Object.assign(sh.uniforms, this.terrainU);
@@ -75,7 +77,7 @@ float vn(vec2 p){ vec2 i = floor(p), f = fract(p); f = f*f*(3.0-2.0*f); return m
   float near = 1.0 - smoothstep(0.08, 0.6, pxm);
   float wob = (vn(vWp.xz * 0.23) - 0.5) * 0.12 + (vn(vWp.xz * 0.9) - 0.5) * 0.05;
   float mFair = edge(A.r, 0.5 + wob);
-  float firstCut = edge(A.r, 0.17 + wob * 0.6) * (1.0 - mFair);
+  float firstCut = edge(A.r, 0.3 + wob * 0.3) * (1.0 - mFair);
   float mGreen = edge(A.g, 0.5 + wob * 0.4);
   float collar = edge(B.b, 0.56 + wob * 0.3) * (1.0 - mGreen);
   float mTee = edge(B.r, 0.5);
@@ -92,11 +94,11 @@ float vn(vec2 p){ vec2 i = floor(p), f = fract(p); f = f*f*(3.0-2.0*f); return m
   float gband = band((cAx + cPx) / 5.5) + band((cAx - cPx) / 5.5);    // croisillon des greens
   float tband = band(cAx / 2.2);
   vec3 col = rough;
-  col = mix(col, mix(rough, fair, 0.55) * 1.02, firstCut * step(0.02, health));
-  col = mix(col, fair * (1.0 + (fband - 0.5) * 0.12 * health), mFair * step(0.02, health) * (1.0 - mTee));
-  col = mix(col, tee * (1.0 + (tband - 0.5) * 0.08), mTee);
-  col = mix(col, mix(fair, green, 0.6) * 0.97, collar);
-  col = mix(col, green * (1.0 + (gband - 1.0) * 0.032 * health), mGreen);
+  col = mix(col, mix(rough, fair, 0.4), firstCut * step(0.02, health));
+  col = mix(col, fair * (1.0 + (fband - 0.5) * 0.17 * health), mFair * step(0.02, health) * (1.0 - mTee));
+  col = mix(col, tee * (1.0 + (tband - 0.5) * 0.12), mTee);
+  col = mix(col, mix(fair, green, 0.5) * 0.94, collar);
+  col = mix(col, green * (1.0 + (gband - 1.0) * 0.03 * health), mGreen);
   diffuseColor.rgb = col;
   // grain de l'herbe
   float blades = (vn(vec2(vWp.x * 7.0 + vWp.z * 2.0, vWp.z * 7.0 - vWp.x * 2.0)) - 0.5) * 0.55 * lod(pxm, 7.3) + (vn(vWp.xz * 19.0) - 0.5) * 0.45 * lod(pxm, 19.0) + 0.5;
@@ -134,8 +136,15 @@ float vn(vec2 p){ vec2 i = floor(p), f = fract(p); f = f*f*(3.0-2.0*f); return m
     if (this.revS !== s.world.rev.surf + s.world.rev.owned * 1000) { this.refreshTexture(); this.revS = s.world.rev.surf + s.world.rev.owned * 1000; }
   }
 
+  /** santé du gazon seule (tontes, usure quotidienne) : quelques millisecondes */
+  refreshHealth() {
+    writeTurfHealth(this.s, this.texData, this.turf);
+    this.tex.needsUpdate = true;
+  }
+
+  /** reconstruction complète (surfaces modifiées, saison, neige) */
   refreshTexture() {
-    buildTerrainTexture(this.s, this.texSize, this.texData);
+    buildTerrainTexture(this.s, this.texSize, this.texData, this.turf);
     this.tex.needsUpdate = true;
     buildMasks(this.s, this.masks);
     this.maskA.needsUpdate = true; this.maskB.needsUpdate = true;

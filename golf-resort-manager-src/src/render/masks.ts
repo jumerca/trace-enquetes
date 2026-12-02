@@ -47,7 +47,7 @@ export function buildMasks(s: GameState, out?: Masks): Masks {
       case Surf.Path: ch[3][k] = 1; break;
       case Surf.Tee: ch[4][k] = 1; ch[0][k] = 0.6; break;
       case Surf.Road: case Surf.Parking: ch[5][k] = 1; break;
-      case Surf.Fringe: ch[6][k] = 1; ch[0][k] = 0.55; break;
+      case Surf.Fringe: ch[6][k] = 1; break;
     }
   }
   const sm = ch.map((c, i) => blur(c, n, i === 3 || i === 5 ? 1 : 2, i === 3 ? 1 : 2));

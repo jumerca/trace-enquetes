@@ -235,7 +235,6 @@ function driveTick(s: GameState, a: Agent, st: Staff, dt: number) {
       h.cond.green = Math.min(100, h.cond.green + 46 * e);
       h.cond.rough = Math.min(100, h.cond.rough + 6 * e);
       (h as typeof h & { mowed?: number }).mowed = s.time.day;
-      s.world.rev.surf++;
     }
     a.task = undefined;
     const hour = s.time.sec / 3600;

@@ -139,12 +139,18 @@ export function sculpt(w: World, x: number, z: number, r: number, mode: 'raise' 
   return vol;
 }
 
+/** passerelle : cellule d'eau (4 m) dont une sous-cellule de surface porte une allée */
+export function isBridge(w: World, i: number, j: number) {
+  const q = j * 2 * SN + i * 2;
+  return w.surf[q] === Surf.Path || w.surf[q + 1] === Surf.Path || w.surf[q + SN] === Surf.Path || w.surf[q + SN + 1] === Surf.Path;
+}
+
 /** coût de déplacement à pied d'une cellule de relief (4 m) — utilisé par le pathfinding */
 export function walkCost(w: World, i: number, j: number) {
   if (i < 0 || j < 0 || i >= N || j >= N) return Infinity;
   const k = j * N + i;
   if (w.occ[k] >= 0) return Infinity;
-  if (w.water[k] !== NO_WATER) return Infinity;
+  if (w.water[k] !== NO_WATER) return isBridge(w, i, j) ? 0.8 : Infinity;
   const s = w.surf[(j * 2 + 1) * SN + i * 2 + 1];
   let c = SURF[s]?.walk ?? 1.2;
   if (w.trees[k]) c += 0.8;

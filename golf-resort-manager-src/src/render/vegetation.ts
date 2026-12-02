@@ -95,7 +95,7 @@ export function foliage(sp: TreeSpecies, se: string, k: number, out: THREE.Color
     out.set(ev[sp] ?? '#3F6B34');
     if (sp === 'gorse' && se === 'printemps') out.set(k > 0.35 ? '#D9B526' : '#6E8A3A');
     if (se === 'hiver') out.multiplyScalar(0.86);
-  } else if (se === 'printemps') out.set(k > 0.97 ? '#F1D7E3' : k > 0.94 ? '#F4F1E6' : sp === 'birch' ? '#8DBB52' : k > 0.5 ? '#6E9F42' : '#7AAA48');
+  } else if (se === 'printemps') out.set(k > 0.985 && sp !== 'pine' && sp !== 'fir' ? '#E3B9C9' : sp === 'birch' ? '#8DBB52' : k > 0.5 ? '#6E9F42' : '#7AAA48');
   else if (se === 'été') out.set(sp === 'birch' ? '#6FA046' : sp === 'chestnut' ? '#4E7F34' : '#58893A');
   else if (se === 'automne') out.set(k > 0.66 ? '#C9622E' : k > 0.33 ? '#D9A23A' : sp === 'birch' ? '#E2C04A' : '#9B7B33');
   else out.set('#7C6E5E');
