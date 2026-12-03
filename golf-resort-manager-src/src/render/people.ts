@@ -226,7 +226,8 @@ export class PeopleView {
       const moved = Math.hypot(a.x - ph.x, a.z - ph.z);
       ph.ph += Math.min(moved, 3) * 3.6; ph.x = a.x; ph.z = a.z;
       const pose = poseFor(a, time, ph.ph);
-      const k = (lk.height / 1.76) * this.scale;
+      // vue éloignée : les silhouettes sont grossies pour rester lisibles (sauf assis dans une voiturette)
+      const k = (lk.height / 1.76) * (a.anim === 'ride' ? 1.12 : this.scale);
       const y = heightAt(s.world, a.x, a.z) + (a.anim === 'ride' ? (a.kind === 'golfer' ? 0.42 : 0.62) : 0);
       this.shown.push({ id: a.id, x: a.x, y: y + 1, z: a.z });
       B.compose(V.set(a.x, y, a.z), Q.setFromAxisAngle(new THREE.Vector3(0, 1, 0), a.yaw), new THREE.Vector3(k * lk.build, k, k));

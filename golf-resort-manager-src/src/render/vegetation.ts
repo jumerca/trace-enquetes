@@ -4,7 +4,7 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import type { GameState } from '../sim/state';
-import { N, CELL, SN, SCELL, heightAt, treeHeight, treePos, NO_WATER } from '../sim/world';
+import { N, CELL, SN, SCELL, heightAt, treeHeight, treePos, NO_WATER, isBridge } from '../sim/world';
 import { TREE_KINDS, TreeSpecies, DECIDUOUS } from '../data/environments';
 import { Surf } from '../sim/surfaces';
 import { season } from '../sim/calendar';
@@ -12,7 +12,8 @@ import { hash2 } from '../core/rng';
 
 const REGION = 96; // cellules (384 m)
 
-function jitter(g: THREE.BufferGeometry, amt: number, seed: number) {
+/** relief irrégulier ; avec smooth, les normales d'origine (arrondies) sont gardées : feuillage doux et rond */
+function jitter(g: THREE.BufferGeometry, amt: number, seed: number, smooth = false) {
   const p = g.attributes.position as THREE.BufferAttribute;
   for (let i = 0; i < p.count; i++) {
     const x = p.getX(i), y = p.getY(i), z = p.getZ(i);
@@ -20,16 +21,20 @@ function jitter(g: THREE.BufferGeometry, amt: number, seed: number) {
     const s = 1 + (k - 0.5) * amt;
     p.setXYZ(i, x * s, y * (1 + (k - 0.5) * amt * 0.5), z * s);
   }
-  g.computeVertexNormals();
+  if (!smooth) g.computeVertexNormals();
   return g;
 }
-function colored(g: THREE.BufferGeometry, c: THREE.Color, shade = 0) {
+function colored(g: THREE.BufferGeometry, c: THREE.Color, shade = 0, tones = false) {
   const n = g.attributes.position.count;
   const col = new Float32Array(n * 3);
   const p = g.attributes.position as THREE.BufferAttribute;
+  const nr = g.attributes.normal as THREE.BufferAttribute;
+  const tn = g.attributes.tone as THREE.BufferAttribute | undefined;
   for (let i = 0; i < n; i++) {
     // ombrage interne : le bas du houppier est plus sombre
-    const k = 1 - shade + shade * Math.min(1, Math.max(0, (p.getY(i) - 0.3) / 0.7));
+    let k = 1 - shade + shade * Math.min(1, Math.max(0, (p.getY(i) - 0.3) / 0.7));
+    // feuillage en deux ou trois tons : dessus éclairé, dessous dans l'ombre, chaque touffe sa nuance
+    if (tones) { const ny = nr.getY(i); k *= (ny > 0.45 ? 1.1 : ny > -0.15 ? 0.97 : 0.8) * (tn ? tn.getX(i) : 1); }
     col[i * 3] = c.r * k; col[i * 3 + 1] = c.g * k; col[i * 3 + 2] = c.b * k;
   }
   g.setAttribute('color', new THREE.BufferAttribute(col, 3));
@@ -40,35 +45,40 @@ const W = new THREE.Color(1, 1, 1);
 /** géométries normalisées (hauteur 1) : [tronc, houppier] */
 function speciesGeo(sp: TreeSpecies, lowPoly: boolean): [THREE.BufferGeometry, THREE.BufferGeometry] {
   const det = lowPoly ? 0 : 1;
-  const bark = new THREE.Color('#5E4632');
-  const blob = (r: number, x: number, y: number, z: number, sx = 1, sy = 1, sz = 1, seed = 1) => jitter(new THREE.IcosahedronGeometry(r, det).scale(sx, sy, sz).translate(x, y, z), 0.28, seed);
+  const bark = new THREE.Color('#77583F');
+  // touffe de feuillage : sphère légèrement bosselée, normales arrondies, nuance propre à chaque touffe
+  const blob = (r: number, x: number, y: number, z: number, sx = 1, sy = 1, sz = 1, seed = 1) => {
+    const g = jitter(new THREE.IcosahedronGeometry(r, det).scale(sx, sy, sz).translate(x, y, z), 0.16, seed, true);
+    g.setAttribute('tone', new THREE.BufferAttribute(new Float32Array(g.attributes.position.count).fill(0.9 + (seed % 3) * 0.08), 1));
+    return g;
+  };
   switch (sp) {
     case 'oak': case 'chestnut': {
       const tr = colored(new THREE.CylinderGeometry(0.035, 0.06, 0.5, 6).translate(0, 0.25, 0), bark);
       const parts = [blob(0.27, 0, 0.66, 0, 1, 0.85, 1, 2), blob(0.2, 0.16, 0.56, 0.08, 1, 0.9, 1, 3), blob(0.2, -0.14, 0.58, -0.1, 1, 0.9, 1, 4)];
       if (!lowPoly) parts.push(blob(0.18, 0.02, 0.82, 0.05, 1, 0.8, 1, 5));
-      return [tr, colored(mergeGeometries(parts.map((g) => g.toNonIndexed()))!, W, 0.35)];
+      return [tr, colored(mergeGeometries(parts.map((g) => g.toNonIndexed()))!, W, 0.3, true)];
     }
     case 'birch': {
       const tr = colored(new THREE.CylinderGeometry(0.022, 0.03, 0.62, 6).translate(0, 0.31, 0), new THREE.Color('#E9E5DA'));
-      return [tr, colored(mergeGeometries([blob(0.17, 0, 0.66, 0, 0.9, 1.6, 0.9, 6), blob(0.13, 0.06, 0.48, 0.03, 1, 1.2, 1, 7)].map((g) => g.toNonIndexed()))!, W, 0.3)];
+      return [tr, colored(mergeGeometries([blob(0.17, 0, 0.66, 0, 0.9, 1.6, 0.9, 6), blob(0.13, 0.06, 0.48, 0.03, 1, 1.2, 1, 7)].map((g) => g.toNonIndexed()))!, W, 0.25, true)];
     }
     case 'pine': {
       const tr = colored(new THREE.CylinderGeometry(0.025, 0.04, 0.78, 6).translate(0, 0.39, 0).rotateZ(0.04), new THREE.Color('#6A4A33'));
-      return [tr, colored(mergeGeometries([blob(0.26, 0, 0.86, 0, 1.25, 0.42, 1.2, 8), blob(0.18, 0.12, 0.8, 0.06, 1.2, 0.5, 1.1, 9)].map((g) => g.toNonIndexed()))!, W, 0.4)];
+      return [tr, colored(mergeGeometries([blob(0.21, 0, 0.84, 0, 1.2, 0.6, 1.15, 8), blob(0.17, 0.13, 0.74, 0.06, 1.1, 0.65, 1, 9), blob(0.15, -0.1, 0.95, -0.05, 1, 0.65, 1, 10), blob(0.13, 0.02, 0.68, -0.14, 1, 0.6, 1, 11)].map((g) => g.toNonIndexed()))!, W, 0.3, true)];
     }
     case 'fir': {
       const tr = colored(new THREE.CylinderGeometry(0.02, 0.035, 0.3, 6).translate(0, 0.15, 0), bark);
       const tiers = [0, 1, 2, 3].map((k) => new THREE.ConeGeometry(0.26 - k * 0.055, 0.34, lowPoly ? 6 : 8).translate(0, 0.28 + k * 0.19, 0).toNonIndexed());
-      return [tr, colored(jitter(mergeGeometries(tiers)!, 0.12, 10), W, 0.45)];
+      return [tr, colored(jitter(mergeGeometries(tiers)!, 0.08, 10, true), W, 0.4, true)];
     }
     case 'cypress': {
       const tr = colored(new THREE.CylinderGeometry(0.02, 0.03, 0.15, 5).translate(0, 0.075, 0), bark);
-      return [tr, colored(jitter(new THREE.IcosahedronGeometry(0.5, det).scale(0.22, 1, 0.22).translate(0, 0.55, 0).toNonIndexed(), 0.15, 11), W, 0.3)];
+      return [tr, colored(jitter(new THREE.IcosahedronGeometry(0.5, det).scale(0.22, 1, 0.22).translate(0, 0.55, 0).toNonIndexed(), 0.1, 11, true), W, 0.3, true)];
     }
     case 'olive': {
       const tr = colored(mergeGeometries([new THREE.CylinderGeometry(0.06, 0.1, 0.45, 6).translate(0, 0.22, 0).rotateZ(0.12).toNonIndexed(), new THREE.CylinderGeometry(0.04, 0.06, 0.35, 5).translate(0.08, 0.4, 0).rotateZ(-0.3).toNonIndexed()])!, new THREE.Color('#6B5B48'));
-      return [tr, colored(mergeGeometries([blob(0.32, 0, 0.66, 0, 1.2, 0.55, 1.1, 12), blob(0.22, 0.2, 0.58, 0.1, 1, 0.6, 1, 13)].map((g) => g.toNonIndexed()))!, W, 0.35)];
+      return [tr, colored(mergeGeometries([blob(0.32, 0, 0.66, 0, 1.2, 0.55, 1.1, 12), blob(0.22, 0.2, 0.58, 0.1, 1, 0.6, 1, 13)].map((g) => g.toNonIndexed()))!, W, 0.3, true)];
     }
     case 'palm': {
       const segs: THREE.BufferGeometry[] = [];
@@ -83,14 +93,14 @@ function speciesGeo(sp: TreeSpecies, lowPoly: boolean): [THREE.BufferGeometry, T
     }
     case 'gorse': {
       const tr = colored(new THREE.CylinderGeometry(0.02, 0.02, 0.05, 4).translate(0, 0.02, 0), bark);
-      return [tr, colored(mergeGeometries([blob(0.5, 0, 0.45, 0, 1.4, 0.9, 1.3, 14), blob(0.35, 0.4, 0.35, 0.2, 1, 0.8, 1, 15)].map((g) => g.toNonIndexed()))!, W, 0.3)];
+      return [tr, colored(mergeGeometries([blob(0.5, 0, 0.45, 0, 1.4, 0.9, 1.3, 14), blob(0.35, 0.4, 0.35, 0.2, 1, 0.8, 1, 15)].map((g) => g.toNonIndexed()))!, W, 0.25, true)];
     }
   }
 }
 
 /** teinte du feuillage selon l'essence, la saison et l'individu */
 export function foliage(sp: TreeSpecies, se: string, k: number, out: THREE.Color) {
-  const ev: Record<string, string> = { pine: '#3F6B34', fir: '#2C5232', cypress: '#30502E', olive: '#7D8F62', palm: '#5C8A3A', gorse: '#5E7A35' };
+  const ev: Record<string, string> = { pine: '#4A7A3B', fir: '#2C5232', cypress: '#30502E', olive: '#7D8F62', palm: '#5C8A3A', gorse: '#5E7A35' };
   if (!DECIDUOUS.has(sp)) {
     out.set(ev[sp] ?? '#3F6B34');
     if (sp === 'gorse' && se === 'printemps') out.set(k > 0.35 ? '#D9B526' : '#6E8A3A');
@@ -222,5 +232,63 @@ export class VegetationView {
     rockM.computeBoundingSphere(); bushM.computeBoundingSphere();
     this.group.add(rockM, bushM);
     this.extras.push(rockM, bushM);
+    this.buildWaterDecor();
+  }
+
+  /** bords de l'eau : touffes de roseaux sur les rives peu profondes, nénuphars sur les eaux calmes */
+  private buildWaterDecor() {
+    const w = this.s.world;
+    const reeds: THREE.Matrix4[] = [], pads: THREE.Matrix4[] = [];
+    const q = new THREE.Quaternion(), up = new THREE.Vector3(0, 1, 0);
+    const wet = (i: number, j: number) => i >= 0 && j >= 0 && i < N && j < N && w.water[j * N + i] !== NO_WATER;
+    const dens = this.quality === 'eco' ? 0.5 : 1;
+    for (let j = 1; j < N - 1; j++) for (let i = 1; i < N - 1; i++) {
+      const lv = w.water[j * N + i];
+      if (lv === NO_WATER || isBridge(w, i, j)) continue;
+      let dry = 0, ring = 0;
+      for (let b = -1; b <= 1; b++) for (let a = -1; a <= 1; a++) if (!wet(i + a, j + b)) dry++;
+      for (let b = -2; b <= 2; b++) for (let a = -2; a <= 2; a++) if (!wet(i + a, j + b)) ring++;
+      const r = hash2(i, j, 51);
+      if (r > dens) continue;
+      const x = (i + 0.2 + hash2(i, j, 52) * 0.6) * CELL, z = (j + 0.2 + hash2(i, j, 53) * 0.6) * CELL;
+      const depth = lv - heightAt(w, x, z);
+      if (dry > 0 && r < 0.6) {
+        // les roseaux poussent contre la rive : décalés vers la terre la plus proche
+        let dx = 0, dz = 0;
+        for (let b = -1; b <= 1; b++) for (let a = -1; a <= 1; a++) if (!wet(i + a, j + b)) { dx += a; dz += b; }
+        const l = Math.hypot(dx, dz) || 1;
+        const rx = (i + 0.5 + (dx / l) * 0.55) * CELL + (hash2(i, j, 56) - 0.5) * 2, rz = (j + 0.5 + (dz / l) * 0.55) * CELL + (hash2(i, j, 57) - 0.5) * 2;
+        if (lv - heightAt(w, rx, rz) > 0.9) continue;
+        const k = 1.3 + hash2(i, j, 54) * 0.8;
+        reeds.push(new THREE.Matrix4().compose(new THREE.Vector3(rx, Math.max(lv - 0.1, heightAt(w, rx, rz) - 0.1), rz), q.setFromAxisAngle(up, r * 40), new THREE.Vector3(k, k, k)));
+      } else if (ring === 0 && depth < 3 && r < 0.07) {
+        const k = 0.7 + hash2(i, j, 55) * 0.7;
+        pads.push(new THREE.Matrix4().compose(new THREE.Vector3(x, lv + 0.03, z), q.setFromAxisAngle(up, r * 90), new THREE.Vector3(k, 1, k)));
+      }
+    }
+    // roseaux : brins fins et quelques massettes brunes
+    const parts: THREE.BufferGeometry[] = [];
+    for (let k = 0; k < 7; k++) {
+      const a = k * 2.4, d = 0.15 + (k % 3) * 0.18, h = 1.1 + (k % 4) * 0.25;
+      parts.push(colored(new THREE.ConeGeometry(0.05, h, 3).translate(Math.cos(a) * d, h / 2, Math.sin(a) * d).rotateZ((k % 2 ? 1 : -1) * 0.08).toNonIndexed(), new THREE.Color(k % 3 ? '#6F8E3F' : '#88A04A')));
+      if (k % 3 === 0) parts.push(colored(new THREE.CylinderGeometry(0.05, 0.05, 0.28, 5).translate(Math.cos(a) * d, h * 0.82, Math.sin(a) * d).toNonIndexed(), new THREE.Color('#6B4A2E')));
+    }
+    const reedGeo = mergeGeometries(parts)!;
+    // nénuphars : feuilles rondes échancrées, une fleur sur certaines
+    const lp: THREE.BufferGeometry[] = [];
+    for (let k = 0; k < 3; k++) {
+      const a = k * 2.1, d = k ? 0.9 : 0;
+      lp.push(colored(new THREE.CircleGeometry(0.45 + k * 0.08, 10, 0.3, Math.PI * 2 - 0.6).rotateX(-Math.PI / 2).rotateY(a * 1.7).translate(Math.cos(a) * d, k * 0.005, Math.sin(a) * d).toNonIndexed(), new THREE.Color(k ? '#4F8B3D' : '#5D9A45')));
+    }
+    lp.push(colored(new THREE.IcosahedronGeometry(0.16, 0).scale(1, 0.6, 1).translate(0.05, 0.08, 0.02).toNonIndexed(), new THREE.Color('#F2C6D6')));
+    const padGeo = mergeGeometries(lp.map((g) => { g.deleteAttribute('uv'); return g; }))!;
+    const mat = new THREE.MeshLambertMaterial({ vertexColors: true, side: THREE.DoubleSide });
+    const mk = (g: THREE.BufferGeometry, list: THREE.Matrix4[]) => {
+      if (g.attributes.uv) g.deleteAttribute('uv');
+      const m = new THREE.InstancedMesh(g, mat, Math.max(1, list.length));
+      list.forEach((x, k) => m.setMatrixAt(k, x)); m.count = list.length; m.computeBoundingSphere();
+      this.group.add(m); this.extras.push(m);
+    };
+    mk(reedGeo, reeds); mk(padGeo, pads);
   }
 }

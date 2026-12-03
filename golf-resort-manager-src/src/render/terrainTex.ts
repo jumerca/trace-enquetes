@@ -49,7 +49,7 @@ export function buildTerrainTexture(s: GameState, size: number, out?: Uint8Array
   const meadow = mix(mix(hex(P.meadow), hex(P.meadowDry), dryness), [118, 128, 70], 0.32);
   const C: Record<number, RGB> = {
     [Surf.Meadow]: meadow, [Surf.Rough]: mix(mix(hex(P.rough), hex(P.meadowDry), dryness * 0.4), [58, 104, 40], 0.22), [Surf.Fairway]: [104, 186, 74], [Surf.Green]: [92, 204, 92], [Surf.Fringe]: [96, 192, 80], [Surf.Tee]: [100, 194, 82],
-    [Surf.Bunker]: hex(P.sand), [Surf.Water]: hex(P.deepWater), [Surf.Path]: [205, 190, 158], [Surf.Road]: [88, 91, 96], [Surf.Forest]: [76, 98, 52], [Surf.Rock]: hex(P.rock),
+    [Surf.Bunker]: hex(P.sand), [Surf.Water]: mix(mix(hex(P.soil), hex(P.sand), 0.35), hex(P.rough), 0.35), // berges et lit : terre et herbe, jamais de bleu peint sur la rive [Surf.Path]: [205, 190, 158], [Surf.Road]: [88, 91, 96], [Surf.Forest]: [76, 98, 52], [Surf.Rock]: hex(P.rock),
     [Surf.Flowers]: mix(meadow, [90, 140, 60], 0.3), [Surf.DeepRough]: mix([150, 152, 86], hex(P.meadowDry), 0.3), [Surf.Parking]: [112, 114, 118], [Surf.Sand]: hex(P.sand), [Surf.Range]: [104, 176, 76],
   };
   const holes = s.holes;

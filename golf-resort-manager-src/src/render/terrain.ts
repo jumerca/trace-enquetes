@@ -240,32 +240,48 @@ float vn(vec2 p){ vec2 i = floor(p), f = fract(p); f = f*f*(3.0-2.0*f); return m
 function makeWaterMaterial(s: GameState, u: { uTime: { value: number } }) {
   const P = envById(s.envId).palette;
   return new THREE.ShaderMaterial({
-    transparent: true, depthWrite: false,
+    // l'eau écrit sa profondeur : contours et ombrage de la passe stylisée suivent la surface, pas le lit
+    transparent: true, depthWrite: true,
     uniforms: { ...u, uShallow: { value: new THREE.Color(P.water) }, uDeep: { value: new THREE.Color(P.deepWater) }, uSky: { value: new THREE.Color(P.sky) }, uSun: { value: new THREE.Vector3(0.4, 0.8, 0.3) }, uLight: { value: 1 }, fogColor: { value: new THREE.Color() }, fogNear: { value: 1 }, fogFar: { value: 1e5 } },
     vertexShader: `attribute float depth; varying float vD; varying vec3 vW; varying float vFogDepth;
       void main(){ vD = depth; vec4 w = modelMatrix * vec4(position, 1.0); vW = w.xyz; vec4 mv = viewMatrix * w; vFogDepth = -mv.z; gl_Position = projectionMatrix * mv; }`,
     fragmentShader: `uniform float uTime; uniform vec3 uShallow; uniform vec3 uDeep; uniform vec3 uSky; uniform vec3 uSun; uniform float uLight; uniform vec3 fogColor; uniform float fogNear; uniform float fogFar;
       varying float vD; varying vec3 vW; varying float vFogDepth;
-      float h(vec2 p){ return sin(p.x) * cos(p.y); }
+      float h21(vec2 p){ p = fract(p * vec2(123.34, 456.21)); p += dot(p, p + 45.32); return fract(p.x * p.y); }
+      float vn(vec2 p){ vec2 i = floor(p), f = fract(p); f = f*f*(3.0-2.0*f); return mix(mix(h21(i), h21(i+vec2(1,0)), f.x), mix(h21(i+vec2(0,1)), h21(i+vec2(1,1)), f.x), f.y); }
       void main(){
+        if (vD < -0.02) discard;
         vec2 p = vW.xz;
         float t = uTime;
         vec3 n = normalize(vec3(
-          0.06 * (cos(p.x * 0.35 + t * 1.1) + 0.6 * cos(p.x * 0.9 - p.y * 0.4 + t * 1.7) + 0.3 * cos(p.y * 2.1 + t * 2.3)),
+          0.05 * (cos(p.x * 0.35 + t * 1.1) + 0.6 * cos(p.x * 0.9 - p.y * 0.4 + t * 1.7)),
           1.0,
-          0.06 * (sin(p.y * 0.31 - t * 0.9) + 0.6 * sin(p.y * 0.8 + p.x * 0.5 + t * 1.5) + 0.3 * sin(p.x * 1.9 - t * 2.1))));
+          0.05 * (sin(p.y * 0.31 - t * 0.9) + 0.6 * sin(p.y * 0.8 + p.x * 0.5 + t * 1.5))));
         vec3 v = normalize(cameraPosition - vW);
         float fres = pow(1.0 - max(dot(n, v), 0.0), 3.0);
-        float dk = clamp(vD / 2.2, 0.0, 1.0);
-        vec3 col = mix(uShallow, uDeep, dk);
-        col = mix(col, uSky, fres * 0.55);
+        float fw = max(fwidth(vD), 1e-3);
+        // eau de maquette : teintes par paliers nets (bord clair turquoise, eau moyenne, fond profond)
+        vec3 lagoon = mix(uShallow, vec3(0.42, 0.78, 0.74), 0.45);
+        float b1 = smoothstep(0.55 - fw, 0.55 + fw, vD), b2 = smoothstep(1.6 - fw * 2.0, 1.6 + fw * 2.0, vD);
+        vec3 col = mix(lagoon, uShallow, b1);
+        col = mix(col, uDeep, b2 * (0.75 + 0.25 * clamp((vD - 1.6) / 3.0, 0.0, 1.0)));
+        col = mix(col, uSky, fres * 0.35);
+        // vaguelettes dessinées : courts traits clairs qui dérivent lentement
+        vec2 q = p * 0.32 + vec2(t * 0.06, t * 0.035);
+        float wv = vn(q) * 0.65 + vn(q * 2.3 + 7.0) * 0.35;
+        float wl = abs(fract(wv * 5.0) - 0.5);
+        float wfw = max(fwidth(wv * 5.0), 1e-3);
+        float line = (1.0 - smoothstep(0.035, 0.035 + wfw * 1.2, wl)) * smoothstep(0.55, 0.75, vn(p * 0.09 + t * 0.02)) * b1 * (1.0 - smoothstep(0.06, 0.16, wfw));
+        col = mix(col, col * 1.25 + 0.06, line * 0.55);
         vec3 r = reflect(-normalize(uSun), n);
-        float spec = pow(max(dot(r, v), 0.0), 80.0) * 1.2;
+        float spec = pow(max(dot(r, v), 0.0), 80.0);
         col = col * uLight + spec * vec3(1.0, 0.97, 0.9) * uLight;
-        float foam = 0.45 * smoothstep(0.3, 0.0, vD) * step(-0.05, vD) * (0.55 + 0.45 * sin(p.x * 1.3 + p.y * 1.1 + t * 2.0));
-        col = mix(col, vec3(0.93, 0.96, 0.95) * uLight, foam * 0.55);
-        if (vD < -0.02) discard;
-        float a = mix(0.62, 0.93, dk) + fres * 0.08;
+        // écume : liseré blanc net contre la rive et une onde qui va et vient un peu plus loin
+        float rim = 1.0 - smoothstep(0.1, 0.1 + fw * 1.5, vD);
+        float ring = 0.32 + 0.08 * sin(t * 1.3 + vn(p * 0.2) * 6.0);
+        float wave = (1.0 - smoothstep(0.03, 0.03 + fw * 1.5, abs(vD - ring))) * step(0.5, vn(p * 0.7 + t * 0.1));
+        col = mix(col, vec3(0.95, 0.98, 0.97) * uLight, max(rim * 0.9, wave * 0.6));
+        float a = mix(0.85, 0.96, b1) + fres * 0.04;
         float f = smoothstep(fogNear, fogFar, vFogDepth);
         gl_FragColor = vec4(mix(col, fogColor, f), a);
         #include <colorspace_fragment>
@@ -280,22 +296,51 @@ function makeFarGround(s: GameState) {
   let minH = Infinity; for (let k = 0; k < H.length; k += 7) minH = Math.min(minH, H[k]);
   const bottom = Math.min(minH, env.terrain.sea !== 'none' ? -8 : minH) - 38;
   const pos: number[] = [], col: number[] = [];
-  const soil = new THREE.Color(env.palette.soil), deep = new THREE.Color(env.palette.soil).multiplyScalar(0.55), grass = new THREE.Color(env.palette.rough).multiplyScalar(0.85), rock = new THREE.Color(env.palette.rock).multiplyScalar(0.7);
+  const soil = new THREE.Color(env.palette.soil), top = soil.clone().multiplyScalar(0.72), clay = soil.clone().lerp(new THREE.Color(env.palette.sand), 0.35);
+  const grass = new THREE.Color(env.palette.rough).multiplyScalar(0.85), rock = new THREE.Color(env.palette.rock).multiplyScalar(0.78);
+  // socle de présentation : liseré or et plateau vert sombre aux couleurs de la marque
+  const gold = new THREE.Color('#D4AF65'), board = new THREE.Color('#123D2D');
   const edge = (i: number, j: number) => [i * CELL, H[hIdx(i, j)], j * CELL] as const;
   const sides: [number, number][][] = [[], [], [], []];
+  const outs: [number, number][] = [[0, -1], [1, 0], [0, 1], [-1, 0]];
   for (let k = 0; k <= N; k++) { sides[0].push([k, 0]); sides[1].push([N, k]); sides[2].push([N - k, N]); sides[3].push([0, N - k]); }
-  for (const side of sides) for (let k = 0; k < side.length - 1; k++) {
-    const [ax, ay, az] = edge(side[k][0], side[k][1]), [bx, by, bz] = edge(side[k + 1][0], side[k + 1][1]);
-    // trois strates : herbe, terre, roche profonde
-    const layers = [[ay, by, ay - 0.8, by - 0.8, grass], [ay - 0.8, by - 0.8, ay - 9, by - 9, soil], [ay - 9, by - 9, bottom, bottom, rock], [bottom, bottom, bottom - 6, bottom - 6, deep]] as const;
-    for (const [t0, t1, b0, b1, c] of layers) {
-      pos.push(ax, t0, az, bx, t1, bz, ax, b0, az, bx, t1, bz, bx, b1, bz, ax, b0, az);
-      for (let q = 0; q < 6; q++) col.push(c.r, c.g, c.b);
+  // limites de strates ondulées, comme une vraie coupe de terrain
+  const wav = (x: number, z: number, f: number, a: number) => Math.sin((x + z) * f) * a + Math.sin((x - z) * f * 2.3 + 1.7) * a * 0.5;
+  const quad = (ax: number, az: number, a0: number, a1: number, bx: number, bz: number, b0: number, b1: number, c: THREE.Color, ox = 0, oz = 0) => {
+    // a0/b0 en haut, a1/b1 en bas
+    pos.push(ax + ox, a0, az + oz, bx + ox, b0, bz + oz, ax + ox, a1, az + oz, bx + ox, b0, bz + oz, bx + ox, b1, bz + oz, ax + ox, a1, az + oz);
+    for (let q = 0; q < 6; q++) col.push(c.r, c.g, c.b);
+  };
+  sides.forEach((side, si) => {
+    const [ox, oz] = outs[si];
+    for (let k = 0; k < side.length - 1; k++) {
+      const [ax, ay, az] = edge(side[k][0], side[k][1]), [bx, by, bz] = edge(side[k + 1][0], side[k + 1][1]);
+      const sa = 2.5 + wav(ax, az, 0.02, 1.2), sb = 2.5 + wav(bx, bz, 0.02, 1.2);
+      const ca = 9 + wav(ax, az, 0.013, 2.5), cb = 9 + wav(bx, bz, 0.013, 2.5);
+      const ra = 16 + wav(ax, az, 0.009, 3.5), rb = 16 + wav(bx, bz, 0.009, 3.5);
+      quad(ax, az, ay, ay - 0.8, bx, bz, by, by - 0.8, grass);
+      quad(ax, az, ay - 0.8, ay - sa, bx, bz, by - 0.8, by - sb, top);
+      quad(ax, az, ay - sa, ay - ca, bx, bz, by - sb, by - cb, soil);
+      quad(ax, az, ay - ca, ay - ra, bx, bz, by - cb, by - rb, clay);
+      quad(ax, az, ay - ra, bottom, bx, bz, by - rb, bottom, rock);
+      // plateau : dépasse de 4 m, liseré or sur le dessus et sur la tranche
+      // aux extrémités, le plateau est prolongé pour fermer les angles
+      const o = 4, dx = (bx - ax) / CELL, dz = (bz - az) / CELL;
+      const pax = ax + ox * o - (k === 0 ? dx * o : 0), paz = az + oz * o - (k === 0 ? dz * o : 0);
+      const pbx = bx + ox * o + (k === side.length - 2 ? dx * o : 0), pbz = bz + oz * o + (k === side.length - 2 ? dz * o : 0);
+      pos.push(ax, bottom, az, bx, bottom, bz, pax, bottom, paz, bx, bottom, bz, pbx, bottom, pbz, pax, bottom, paz);
+      for (let q = 0; q < 6; q++) col.push(gold.r, gold.g, gold.b);
+      quad(pax, paz, bottom, bottom - 0.9, pbx, pbz, bottom, bottom - 0.9, gold);
+      quad(pax, paz, bottom - 0.9, bottom - 9, pbx, pbz, bottom - 0.9, bottom - 9, board);
     }
-  }
+  });
   const g = new THREE.BufferGeometry();
   g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
   g.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
   g.computeVertexNormals();
-  return new THREE.Mesh(g, new THREE.MeshLambertMaterial({ vertexColors: true, side: THREE.DoubleSide }));
+  // les flancs à l'ombre ne tombent jamais dans le noir : une part de leur couleur reste toujours visible
+  const m = new THREE.MeshLambertMaterial({ vertexColors: true, side: THREE.DoubleSide });
+  m.onBeforeCompile = (sh) => { sh.fragmentShader = sh.fragmentShader.replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\ntotalEmissiveRadiance += diffuseColor.rgb * 0.32;'); };
+  m.customProgramCacheKey = () => 'socle1';
+  return new THREE.Mesh(g, m);
 }

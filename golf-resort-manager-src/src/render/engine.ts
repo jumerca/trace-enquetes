@@ -251,6 +251,7 @@ export class Engine {
     this.syncBuildings();
     mark('veg+bld');
     this.terrain.uniforms.uTime.value = this.realT;
+    this.people.scale = 1.12 * Math.min(1.7, Math.max(1, 1 + (this.rig.dist - 50) / 160));
     this.people.update(s, now(s) + (this.realT % 1) * 0);
     mark('people');
     this.dyn.update(s, this.realT, this.follow?.kind === 'flight' ? this.follow.id : this.followFlightId(), this.rig.dist);
