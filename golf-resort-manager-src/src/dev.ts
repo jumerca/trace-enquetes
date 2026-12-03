@@ -27,6 +27,8 @@ if (q.get('golfer')) { const a = s.agents.find((x) => x.state === 'play'); if (a
 const hub = s.buildings.find((b) => b.type === (q.get('b') ?? 'clubhouse')) ?? s.buildings[0];
 r.goal.target.set(fx ? Number(fx) : hub.x, 0, fz ? Number(fz) : hub.z);
 r.goal.dist = Number(q.get('d') ?? 600); r.goal.pitch = Number(q.get('p') ?? 0.8); r.goal.yaw = Number(q.get('y') ?? 0.7);
+// essai de vue quasi orthographique (2.5D) : ?fov=6 garde le même cadrage avec une focale longue
+if (q.get('fov')) { const f = Number(q.get('fov')); r.goal.dist *= Math.tan((32 / 2) * Math.PI / 180) / Math.tan((f / 2) * Math.PI / 180); r.cam.fov = f; }
 Object.assign(r, { target: r.goal.target.clone(), dist: r.goal.dist, pitch: r.goal.pitch, yaw: r.goal.yaw });
 let n = 0;
 // pose figée d'un golfeur pour contrôler les animations : ?pose=drive&t=1.2
