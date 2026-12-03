@@ -108,7 +108,13 @@ export function buildTerrainTexture(s: GameState, size: number, out?: Uint8Array
       if (TURF(sf)) k = 1 + (n1 - 0.5) * 0.05 + (n3 - 0.5) * 0.025;
     } else if (sf === Surf.Range || [s00, s10, s01, s11].includes(Surf.Range)) { stripe = 230; if (turf) turf.kind[j * size + i] = 3; }
     else if (turf) turf.kind[j * size + i] = 0;
-    if (grassy) c = [c[0] * tint[0], c[1] * tint[1], c[2] * tint[2]];
+    if (grassy) {
+      c = [c[0] * tint[0], c[1] * tint[1], c[2] * tint[2]];
+      // prairie vivante : grandes plaques plus claires ou plus sombres, zones plus sèches et dorées
+      const n0 = valueNoise(x * 0.025, z * 0.025, 7), hz = valueNoise(x * 0.012 + 9, z * 0.012, 8);
+      k *= 0.9 + n0 * 0.2;
+      c = mix(c, [c[0] * 1.14, c[1] * 1.04, c[2] * 0.78], clamp((hz - 0.45) * 1.6, 0, 0.6));
+    }
     if (sf === Surf.Flowers) {
       const fl = hash2(Math.floor(x * 1.6), Math.floor(z * 1.6), 9);
       if (fl > 0.72) c = fl > 0.93 ? [236, 236, 228] : fl > 0.86 ? [220, 74, 92] : fl > 0.79 ? [244, 196, 60] : [150, 96, 196];

@@ -9,6 +9,7 @@ import { buildingModel, rangeDecor, baseHeight } from './buildings3d';
 import { PeopleView } from './people';
 import { DynamicView } from './dynamic';
 import { CameraRig, CamMode } from './camera';
+import { StylePass } from './post';
 import { sunTimes, season } from '../sim/calendar';
 import { currentConditions } from '../sim/weather';
 import { envById } from '../data/environments';
@@ -45,6 +46,8 @@ export class Engine {
   private clock = new THREE.Clock();
   private realT = 0;
   quality: Quality;
+  /** rendu stylisé « maquette » (absent en qualité économique ou si l'appareil ne le permet pas) */
+  post: StylePass | null = null;
   follow: { kind: 'agent' | 'flight'; id: number } | null = null;
   selected: { kind: 'agent' | 'building' | 'vehicle'; id: number } | null = null;
   fps = 60;
@@ -99,7 +102,14 @@ export class Engine {
     this.brush.visible = false; this.brush.renderOrder = 10; this.scene.add(this.brush);
     this.selRing = new THREE.Mesh(new THREE.RingGeometry(0.75, 1, 32).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({ color: '#D4AF65', transparent: true, opacity: 0.95, depthTest: false }));
     this.selRing.visible = false; this.selRing.renderOrder = 11; this.scene.add(this.selRing);
+    this.setupPost();
     this.setState(s);
+  }
+
+  private setupPost() {
+    const want = this.quality !== 'eco' && StylePass.supported(this.renderer);
+    if (want && !this.post) { const p = new StylePass(); if (p.works(this.renderer)) this.post = p; else p.dispose(); }
+    if (!want && this.post) { this.post.dispose(); this.post = null; }
   }
 
   setState(s: GameState) {
@@ -188,6 +198,7 @@ export class Engine {
     this.renderer.shadowMap.enabled = q !== 'eco';
     this.sun.castShadow = q !== 'eco';
     this.resScale = 1;
+    this.setupPost();
     this.renderer.setPixelRatio(this.pixelRatio());
     this.setState(this.s);
     this.resize();
@@ -246,7 +257,12 @@ export class Engine {
     mark('dyn');
     this.selection();
     this.weatherFx(dt);
-    this.renderer.render(this.scene, this.rig.cam);
+    if (this.post) {
+      const d = this.rig.dist;
+      // encre et flou de maquette en vue de gestion ; plus discrets dans les vues rapprochées
+      const iso = Math.max(0, Math.min(1, (this.rig.fov - 32) / (8 - 32)));
+      this.post.render(this.renderer, this.scene, this.rig.cam, { edge: 0.12 + d * 0.004, tilt: iso * Math.min(1, Math.max(0, (d - 60) / 160)) * 0.9, ink: 0.55 + 0.3 * iso });
+    } else this.renderer.render(this.scene, this.rig.cam);
     mark('render');
   }
   /** profilage optionnel (outil de mesure) */
@@ -311,7 +327,9 @@ export class Engine {
     fog.color.copy(fogC);
     const d = this.rig.dist;
     const fogK = c.fog > 0 ? 1 - c.fog * 0.85 : c.raining ? 0.6 : 1;
-    fog.near = (d * 1.4 + 300) * fogK; fog.far = (d * 5 + 2600) * fogK;
+    // le brouillard se compte depuis la caméra réelle, qui recule avec la focale longue
+    const extra = this.rig.camDist - d;
+    fog.near = extra + (d * 1.4 + 300) * fogK; fog.far = extra + (d * 5 + 2600) * fogK;
     const top = new THREE.Color('#4F9BDA').lerp(new THREE.Color('#8E9AA3'), 1 - overcast).multiplyScalar(0.15 + 0.85 * day);
     this.skyMat.uniforms.top.value.copy(top);
     this.skyMat.uniforms.horizon.value.copy(fogC);
@@ -366,9 +384,9 @@ export class Engine {
     const ndc = new THREE.Vector2(((cx - rect.left) / rect.width) * 2 - 1, -((cy - rect.top) / rect.height) * 2 + 1);
     const ray = new THREE.Raycaster(); ray.setFromCamera(ndc, this.rig.cam);
     const o = ray.ray.origin, d = ray.ray.direction;
-    let prev = 0;
     const stepBase = Math.max(0.5, this.rig.dist / 200);
-    for (let t = 0; t < this.rig.dist * 8; t += stepBase) {
+    let prev = Math.max(0, this.rig.camDist - this.rig.dist * 3);
+    for (let t = prev; t < this.rig.camDist + this.rig.dist * 8; t += stepBase) {
       const x = o.x + d.x * t, y = o.y + d.y * t, z = o.z + d.z * t;
       if (y <= heightAt(this.s.world, x, z)) {
         // affinage par dichotomie
@@ -462,6 +480,7 @@ export class Engine {
 
   dispose() {
     this.rig.dispose();
+    this.post?.dispose();
     this.renderer.dispose();
   }
 }

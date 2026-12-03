@@ -5,12 +5,23 @@ import { WORLD } from '../sim/world';
 
 export type CamMode = 'free' | 'follow' | 'behind' | 'aerial' | 'tv' | 'side' | 'green';
 
+/** focale de la vue de gestion « maquette » (quasi isométrique) et focale des vues rapprochées */
+export const ISO_FOV = 8;
+export const NEAR_FOV = 32;
+const tanHalf = (f: number) => Math.tan((f / 2) * Math.PI / 180);
+/** angle de rotation par cran : huitième de tour */
+const STEP = Math.PI / 4;
+
 export class CameraRig {
   cam: THREE.PerspectiveCamera;
   target = new THREE.Vector3(WORLD / 2, 0, WORLD / 2);
   yaw = 0.7;
   pitch = 0.82;
+  /** distance de cadrage (équivalente à une focale de 32°) : la caméra réelle recule d'autant que la focale est longue */
   dist = 520;
+  /** distance réelle caméra → cible */
+  camDist = 520;
+  fov = ISO_FOV;
   goal = { target: new THREE.Vector3(WORLD / 2, 0, WORLD / 2), yaw: 0.7, pitch: 0.82, dist: 520 };
   mode: CamMode = 'free';
   /** hauteur visée au-dessus du sol (vues rapprochées des joueurs) */
@@ -25,10 +36,11 @@ export class CameraRig {
   private dragging = false;
   private el: HTMLElement;
   private last2: { d: number; a: number; mx: number; my: number } | null = null;
+  private rotating = false;
 
   constructor(el: HTMLElement) {
     this.el = el;
-    this.cam = new THREE.PerspectiveCamera(32, 1, 0.5, 20000);
+    this.cam = new THREE.PerspectiveCamera(ISO_FOV, 1, 0.5, 20000);
     el.addEventListener('pointerdown', this.down);
     window.addEventListener('pointermove', this.move);
     window.addEventListener('pointerup', this.up);
@@ -49,7 +61,12 @@ export class CameraRig {
     window.removeEventListener('keyup', this.ku);
   }
 
-  private kd = (e: KeyboardEvent) => { if ((e.target as HTMLElement)?.tagName === 'INPUT') return; this.keys.add(e.code); };
+  private kd = (e: KeyboardEvent) => {
+    if ((e.target as HTMLElement)?.tagName === 'INPUT') return;
+    this.keys.add(e.code);
+    // rotation par crans de 45°
+    if (!e.repeat && (e.code === 'KeyQ' || e.code === 'KeyE')) { this.goal.yaw = snapYaw(this.goal.yaw) + (e.code === 'KeyQ' ? STEP : -STEP); this.leaveFollow(); }
+  };
   private ku = (e: KeyboardEvent) => { this.keys.delete(e.code); };
 
   private down = (e: PointerEvent) => {
@@ -67,7 +84,7 @@ export class CameraRig {
     this.moved += Math.abs(dx) + Math.abs(dy);
     if (this.pointers.size === 1) {
       if (this.dragging && this.onDrag) { this.onDrag(e.clientX, e.clientY, 'move'); return; }
-      if (p.button === 2 || e.shiftKey) { this.goal.yaw -= dx * 0.006; this.goal.pitch = clampPitch(this.goal.pitch + dy * 0.004); this.leaveFollow(); }
+      if (p.button === 2 || e.shiftKey) { this.rotating = true; this.goal.yaw -= dx * 0.006; this.goal.pitch = clampPitch(this.goal.pitch + dy * 0.004); this.leaveFollow(); }
       else if (p.button === 1) { this.goal.pitch = clampPitch(this.goal.pitch + dy * 0.004); }
       else this.pan(dx, dy);
     } else if (this.pointers.size === 2) {
@@ -76,7 +93,7 @@ export class CameraRig {
       if (this.last2) {
         this.goal.dist = clampDist(this.goal.dist * (this.last2.d / Math.max(10, d)));
         let da = ang - this.last2.a; if (da > Math.PI) da -= Math.PI * 2; if (da < -Math.PI) da += Math.PI * 2;
-        this.goal.yaw += da;
+        this.goal.yaw += da; if (Math.abs(da) > 0.002) this.rotating = true;
         const vy = my - this.last2.my;
         // deux doigts qui glissent ensemble verticalement : inclinaison
         if (Math.abs(d - this.last2.d) < 3 && Math.abs(vy) > 1.5) this.goal.pitch = clampPitch(this.goal.pitch + vy * 0.005);
@@ -92,6 +109,8 @@ export class CameraRig {
     this.pointers.delete(e.pointerId);
     if (this.dragging && this.onDrag) { this.onDrag(e.clientX, e.clientY, 'end'); this.dragging = false; return; }
     if (this.pointers.size === 0 && this.moved < 8 && p.button === 0) this.onTap(e.clientX, e.clientY);
+    // fin d'un geste de rotation : la vue se cale sur le cran le plus proche
+    if (this.rotating && this.pointers.size === 0) { this.rotating = false; if (this.mode === 'free') this.goal.yaw = snapYaw(this.goal.yaw); }
     this.last2 = null;
   };
 
@@ -130,12 +149,12 @@ export class CameraRig {
     if (K.has('KeyS') || K.has('ArrowDown')) this.pan(0, -sp * 2);
     if (K.has('KeyA') || K.has('ArrowLeft')) this.pan(sp * 2, 0);
     if (K.has('KeyD') || K.has('ArrowRight')) this.pan(-sp * 2, 0);
-    if (K.has('KeyQ')) this.goal.yaw += dt * 1.3;
-    if (K.has('KeyE')) this.goal.yaw -= dt * 1.3;
     if (K.has('KeyR')) this.goal.pitch = clampPitch(this.goal.pitch + dt * 0.8);
     if (K.has('KeyF')) this.goal.pitch = clampPitch(this.goal.pitch - dt * 0.8);
     if (K.has('Equal') || K.has('NumpadAdd') || K.has('PageUp')) this.goal.dist = clampDist(this.goal.dist * (1 - dt * 1.5));
     if (K.has('Minus') || K.has('NumpadSubtract') || K.has('Digit6') || K.has('PageDown')) this.goal.dist = clampDist(this.goal.dist * (1 + dt * 1.5));
+    // vue de gestion : inclinaison bornée pour garder l'effet maquette (les vues de suivi restent libres)
+    if (this.mode === 'free' && this.goal.dist > 45) this.goal.pitch = Math.max(0.5, Math.min(1.25, this.goal.pitch));
     const k = 1 - Math.exp(-dt * 9);
     this.target.lerp(this.goal.target, k);
     this.yaw += (this.goal.yaw - this.yaw) * k;
@@ -144,20 +163,30 @@ export class CameraRig {
     const gy = this.groundAt(this.target.x, this.target.z) + this.lift * Math.max(0, 1 - this.dist / 60);
     this.target.y += (gy - this.target.y) * k;
     if (Math.abs(gy - this.target.y) > 12) this.target.y = gy;
+    // focale : longue (quasi isométrique) en vue de gestion, normale de près et dans les vues « caméra »
+    const close = this.mode === 'behind' || this.mode === 'side' || this.mode === 'tv' || this.mode === 'green';
+    const u = close ? 1 : Math.max(0, Math.min(1, (70 - this.dist) / 45));
+    const fGoal = ISO_FOV + (NEAR_FOV - ISO_FOV) * u * u * (3 - 2 * u);
+    this.fov += (fGoal - this.fov) * k;
+    if (Math.abs(fGoal - this.fov) < 0.01) this.fov = fGoal;
+    this.camDist = this.dist * tanHalf(NEAR_FOV) / tanHalf(this.fov);
+    const cd = this.camDist;
     const cp = Math.cos(this.pitch);
-    this.cam.position.set(this.target.x + Math.sin(this.yaw) * cp * this.dist, this.target.y + Math.sin(this.pitch) * this.dist, this.target.z + Math.cos(this.yaw) * cp * this.dist);
+    this.cam.fov = this.fov;
+    this.cam.position.set(this.target.x + Math.sin(this.yaw) * cp * cd, this.target.y + Math.sin(this.pitch) * cd, this.target.z + Math.cos(this.yaw) * cp * cd);
     // la caméra ne passe jamais sous le relief
     const floor = this.groundAt(this.cam.position.x, this.cam.position.z) + 2;
     if (this.cam.position.y < floor) this.cam.position.y = floor;
     this.cam.lookAt(this.target);
-    this.cam.near = Math.max(0.3, this.dist * 0.01);
-    this.cam.far = Math.max(12000, this.dist * 12);
+    this.cam.near = Math.max(0.3, cd - this.dist * 3);
+    this.cam.far = Math.max(12000, cd + this.dist * 12);
     this.cam.updateProjectionMatrix();
   }
 
   resize(w: number, h: number) { this.cam.aspect = w / Math.max(1, h); this.cam.updateProjectionMatrix(); }
 }
 
+const snapYaw = (y: number) => Math.round(y / STEP) * STEP;
 const clampPitch = (p: number) => Math.max(0.12, Math.min(1.5, p));
 const clampDist = (d: number) => Math.max(6, Math.min(2300, d));
 function clampTarget(t: THREE.Vector3) { t.x = Math.max(-50, Math.min(WORLD + 50, t.x)); t.z = Math.max(-50, Math.min(WORLD + 50, t.z)); }
