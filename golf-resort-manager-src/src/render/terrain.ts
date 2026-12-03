@@ -105,6 +105,17 @@ float vn(vec2 p){ vec2 i = floor(p), f = fract(p); f = f*f*(3.0-2.0*f); return m
   float d0 = (vn(vWp.xz * 1.7) - 0.5) * 0.6 * lod(pxm, 1.7) + (vn(vWp.xz * 5.3) - 0.5) * 0.4 * lod(pxm, 5.3) + 0.5;
   float mowed = max(max(mFair, mGreen), max(mTee, collar));
   diffuseColor.rgb *= 0.96 + d0 * 0.08 * (1.0 - mowed * 0.6) + (blades - 0.5) * 0.14 * near * (1.0 - mowed * 0.7);
+  // touffes d'herbe dans le rough, nettes de près : petites taches sombres avec un reflet clair au-dessus
+  {
+    vec2 g = vWp.xz / 0.75; vec2 ic = floor(g);
+    vec2 f = fract(g) - 0.5 - (vec2(h21(ic), h21(ic + 7.13)) - 0.5) * 0.6;
+    float aa = max(fwidth(g.x), 1e-4) * 1.5;
+    float rad = 0.08 + h21(ic + 3.7) * 0.14;
+    float tuft = 1.0 - smoothstep(rad, rad + aa, length(f));
+    float lit = 1.0 - smoothstep(rad * 0.55, rad * 0.55 + aa, length(f + vec2(0.0, rad * 0.45)));
+    float k = lod(pxm, 1.3) * (1.0 - mowed) * step(h21(ic + 1.9), 0.6) * (0.5 + h21(ic + 5.3));
+    diffuseColor.rgb *= 1.0 - tuft * 0.13 * k + lit * 0.06 * k;
+  }
   // rebord des bunkers : herbe plus sombre juste autour, ombre portée dans le sable près du bord
   diffuseColor.rgb *= 1.0 - 0.34 * smoothstep(0.12, 0.5 + wob * 0.8, A.b) * (1.0 - mSand);
   float face = 1.0 - smoothstep(0.5, 0.9, A.b);

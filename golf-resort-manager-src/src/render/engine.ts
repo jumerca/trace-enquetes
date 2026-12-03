@@ -259,9 +259,11 @@ export class Engine {
     this.weatherFx(dt);
     if (this.post) {
       const d = this.rig.dist;
-      // encre et flou de maquette en vue de gestion ; plus discrets dans les vues rapprochées
+      // encre plus marquée en vue de gestion, plus discrète dans les vues rapprochées
       const iso = Math.max(0, Math.min(1, (this.rig.fov - 32) / (8 - 32)));
-      this.post.render(this.renderer, this.scene, this.rig.cam, { edge: 0.12 + d * 0.004, tilt: iso * Math.min(1, Math.max(0, (d - 60) / 160)) * 0.9, ink: 0.55 + 0.3 * iso });
+      const hpx = this.renderer.getContext().drawingBufferHeight || 800;
+      const mpp = (2 * this.rig.camDist * Math.tan((this.rig.fov / 2) * Math.PI / 180)) / hpx;
+      this.post.render(this.renderer, this.scene, this.rig.cam, { edge: 0.12 + d * 0.004, ink: 0.55 + 0.3 * iso, ao: 1, mpp });
     } else this.renderer.render(this.scene, this.rig.cam);
     mark('render');
   }

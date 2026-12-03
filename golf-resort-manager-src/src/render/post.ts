@@ -1,13 +1,16 @@
 // Rendu stylisé « maquette » : la scène est rendue dans une image intermédiaire, puis une passe plein écran ajoute
-// un contour encré autour des objets (détecté sur la profondeur), un léger flou de maquette en haut et en bas de
-// l'écran, un étalonnage des couleurs et un vignettage doux.
+// un contour encré autour des objets et une occlusion ambiante (ombre douce dans les recoins et au pied des objets),
+// toutes deux déduites de la profondeur, puis un étalonnage des couleurs et un vignettage doux. Aucun flou : l'image
+// reste nette.
 import * as THREE from 'three';
 
 export interface StyleParams {
   /** seuil de détection des contours, en mètres de profondeur */
   edge: number;
-  /** force du flou de maquette, 0 à 1 */
-  tilt: number;
+  /** force de l'occlusion ambiante, 0 à 1 */
+  ao: number;
+  /** taille d'un pixel au sol au niveau de la cible, en mètres */
+  mpp: number;
   /** force de l'encre, 0 à 1 */
   ink: number;
 }
@@ -34,34 +37,39 @@ export class StylePass {
       uniforms: {
         tColor: { value: this.rt.texture }, tDepth: { value: depth },
         uRes: { value: new THREE.Vector2(1, 1) }, uNear: { value: 1 }, uFar: { value: 1000 },
-        uEdge: { value: 1 }, uTilt: { value: 0 }, uInk: { value: 0.8 }, uPx: { value: 1 },
+        uEdge: { value: 1 }, uAo: { value: 0 }, uAoR: { value: 8 }, uAoRange: { value: 4 }, uInk: { value: 0.8 }, uPx: { value: 1 },
       },
       vertexShader: 'varying vec2 vUv; void main(){ vUv = uv; gl_Position = vec4(position.xy, 0.0, 1.0); }',
       fragmentShader: `
 varying vec2 vUv;
 uniform sampler2D tColor; uniform sampler2D tDepth;
-uniform vec2 uRes; uniform float uNear; uniform float uFar; uniform float uEdge; uniform float uTilt; uniform float uInk; uniform float uPx;
+uniform vec2 uRes; uniform float uNear; uniform float uFar; uniform float uEdge; uniform float uAo; uniform float uAoR; uniform float uAoRange; uniform float uInk; uniform float uPx;
 float lin(vec2 uv){ float z = texture2D(tDepth, uv).x; return uNear * uFar / (uFar - z * (uFar - uNear)); }
 void main(){
   vec2 px = 1.0 / uRes;
-  // flou de maquette : nul au centre, croissant vers le haut et le bas de l'image
-  float w = smoothstep(0.3, 1.0, abs(vUv.y - 0.5) * 2.0) * uTilt;
   vec3 col = texture2D(tColor, vUv).rgb;
-  if (w > 0.01) {
-    float r = w * 3.2 * uPx;
-    vec3 acc = col * 2.0;
-    for (int i = 0; i < 8; i++) {
-      float a = float(i) * 0.785398 + 0.39;
-      acc += texture2D(tColor, vUv + vec2(cos(a), sin(a)) * px * r).rgb;
-    }
-    col = acc / 10.0;
-  }
   // contours : la dérivée seconde de la profondeur est nulle sur une surface plane et forte au bord d'un objet ;
   // seul le côté le plus proche est encré, pour un trait fin et net
   vec2 o = px * uPx;
   float c = lin(vUv);
   float lap = lin(vUv - vec2(o.x, 0.0)) + lin(vUv + vec2(o.x, 0.0)) + lin(vUv - vec2(0.0, o.y)) + lin(vUv + vec2(0.0, o.y)) - 4.0 * c;
-  float e = smoothstep(uEdge, uEdge * 2.5, lap) * uInk * (1.0 - w * 0.7);
+  float e = smoothstep(uEdge, uEdge * 2.5, lap) * uInk;
+  // occlusion ambiante par paires de points opposés : sur une surface plane leur profondeur moyenne égale celle du
+  // centre ; dans un recoin (pied de mur, sous un avant-toit, sous un arbre) elle est plus proche, d'où l'ombre.
+  // Les écarts trop grands (objet loin devant) sont ignorés pour éviter les halos.
+  float occ = 0.0;
+  if (uAo > 0.01 && c < uFar * 0.98) {
+    for (int k = 0; k < 8; k++) {
+      float a = float(k) * 0.392699 + (k >= 4 ? 0.19 : 0.0);
+      float rr = k >= 4 ? uAoR : uAoR * 0.5;
+      vec2 d = vec2(cos(a), sin(a)) * px * rr;
+      float m = (lin(vUv + d) + lin(vUv - d)) * 0.5;
+      float dz = c - m;
+      occ += smoothstep(0.0, uAoRange * 0.5, dz) * (1.0 - smoothstep(uAoRange * 0.8, uAoRange * 1.2, dz));
+    }
+    occ = clamp(occ / 8.0 * 1.6, 0.0, 1.0) * uAo;
+  }
+  col *= 1.0 - occ * 0.5;
   col = mix(col, col * vec3(0.30, 0.34, 0.36), e);
   gl_FragColor = vec4(col, 1.0);
   #include <tonemapping_fragment>
@@ -103,7 +111,10 @@ void main(){
     const u = this.mat.uniforms;
     u.uRes.value.set(w, h);
     u.uNear.value = cam.near; u.uFar.value = cam.far;
-    u.uEdge.value = p.edge; u.uTilt.value = p.tilt; u.uInk.value = p.ink;
+    u.uEdge.value = p.edge; u.uInk.value = p.ink; u.uAo.value = p.ao;
+    // rayon de l'occlusion : environ 0,9 m au sol, borné en pixels (au-delà, les objets fins laissent des « échos »)
+    const ar = Math.max(2.5, Math.min(12, 0.9 / Math.max(1e-3, p.mpp)));
+    u.uAoR.value = ar; u.uAoRange.value = ar * p.mpp * 1.5;
     u.uPx.value = Math.max(1, r.getPixelRatio() / 1.5);
     r.setRenderTarget(this.rt);
     r.render(scene, cam);
