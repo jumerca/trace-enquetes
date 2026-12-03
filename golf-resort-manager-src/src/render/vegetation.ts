@@ -10,7 +10,7 @@ import { Surf } from '../sim/surfaces';
 import { season } from '../sim/calendar';
 import { hash2 } from '../core/rng';
 
-const REGION = 96; // cellules (384 m)
+const REGION = 32; // cellules (128 m) : régions assez petites pour que l'élimination hors champ soit efficace
 
 /** relief irrégulier ; avec smooth, les normales d'origine (arrondies) sont gardées : feuillage doux et rond */
 function jitter(g: THREE.BufferGeometry, amt: number, seed: number, smooth = false) {
@@ -113,7 +113,17 @@ export function foliage(sp: TreeSpecies, se: string, k: number, out: THREE.Color
   return out;
 }
 
-interface Batch { sp: TreeSpecies; trunk: THREE.InstancedMesh; crown: THREE.InstancedMesh; cells: number[] }
+interface Batch { sp: TreeSpecies; trunk: THREE.InstancedMesh; crown: THREE.InstancedMesh; shadow: THREE.InstancedMesh; cells: number[] }
+interface SpeciesGeo { trunk: THREE.BufferGeometry; hi: THREE.BufferGeometry; lo: THREE.BufferGeometry; proxy: THREE.BufferGeometry }
+
+/** silhouette d'ombre : un seul ellipsoïde à 20 faces qui enveloppe le houppier (l'ombre portée n'a pas besoin de détail) */
+function shadowProxy(crown: THREE.BufferGeometry) {
+  crown.computeBoundingBox();
+  const b = crown.boundingBox!, c = b.getCenter(new THREE.Vector3()), sz = b.getSize(new THREE.Vector3());
+  const g = new THREE.IcosahedronGeometry(0.5, 0).scale(sz.x * 0.92, sz.y * 0.92, sz.z * 0.92).translate(c.x, c.y, c.z);
+  g.deleteAttribute('uv'); g.deleteAttribute('normal');
+  return g;
+}
 
 export class VegetationView {
   group = new THREE.Group();
@@ -121,26 +131,31 @@ export class VegetationView {
   private season = '';
   private rev = -1;
   private extras: THREE.InstancedMesh[] = [];
-  private mats: { trunk: THREE.MeshLambertMaterial; crown: THREE.MeshLambertMaterial };
+  private mats: { trunk: THREE.MeshLambertMaterial; crown: THREE.MeshLambertMaterial; shadow: THREE.MeshBasicMaterial };
+  private geos = new Map<TreeSpecies, SpeciesGeo>();
+  private far = false;
 
   constructor(private s: GameState, private quality: 'eco' | 'balanced' | 'ultra') {
-    this.mats = { trunk: new THREE.MeshLambertMaterial({ vertexColors: true }), crown: new THREE.MeshLambertMaterial({ vertexColors: true }) };
+    // le maillage d'ombre est dessiné dans la carte d'ombre seulement : invisible à l'écran (ni couleur ni profondeur)
+    this.mats = { trunk: new THREE.MeshLambertMaterial({ vertexColors: true }), crown: new THREE.MeshLambertMaterial({ vertexColors: true }), shadow: new THREE.MeshBasicMaterial({ colorWrite: false, depthWrite: false }) };
     this.rebuild();
     this.buildExtras();
   }
 
-  update() {
+  /** dist : distance de cadrage de la caméra ; de loin, houppiers simplifiés (quatre fois moins de faces) */
+  update(dist = 0) {
+    const far = dist > 260;
+    if (far !== this.far) { this.far = far; for (const b of this.batches) { const g = this.geos.get(b.sp)!; b.crown.geometry = far ? g.lo : g.hi; } }
     if (this.rev !== this.s.world.rev.trees + this.s.world.rev.height * 7) this.rebuild();
     const se = season(this.s.time.day);
     if (se !== this.season) this.recolor(se);
   }
 
   rebuild() {
-    for (const b of this.batches) { this.group.remove(b.trunk, b.crown); b.trunk.dispose(); b.crown.dispose(); }
+    for (const b of this.batches) { this.group.remove(b.trunk, b.crown, b.shadow); b.trunk.dispose(); b.crown.dispose(); b.shadow.dispose(); }
     this.batches = [];
     const w = this.s.world;
     const low = this.quality === 'eco';
-    const geos = new Map<TreeSpecies, [THREE.BufferGeometry, THREE.BufferGeometry]>();
     const buckets = new Map<string, number[]>();
     for (let j = 0; j < N; j++) for (let i = 0; i < N; i++) {
       const t = w.trees[j * N + i];
@@ -152,10 +167,14 @@ export class VegetationView {
     const m = new THREE.Matrix4(), q = new THREE.Quaternion(), sc = new THREE.Vector3(), p = new THREE.Vector3(), up = new THREE.Vector3(0, 1, 0);
     for (const [key, cells] of buckets) {
       const sp = TREE_KINDS[Number(key.split(':')[0]) - 1];
-      if (!geos.has(sp)) geos.set(sp, speciesGeo(sp, low));
-      const [tg, cg] = geos.get(sp)!;
-      const trunk = new THREE.InstancedMesh(tg, this.mats.trunk, cells.length);
-      const crown = new THREE.InstancedMesh(cg, this.mats.crown, cells.length);
+      if (!this.geos.has(sp)) {
+        const [tg, hi] = speciesGeo(sp, low), lo = low ? hi : speciesGeo(sp, true)[1];
+        this.geos.set(sp, { trunk: tg, hi, lo, proxy: shadowProxy(hi) });
+      }
+      const G = this.geos.get(sp)!;
+      const trunk = new THREE.InstancedMesh(G.trunk, this.mats.trunk, cells.length);
+      const crown = new THREE.InstancedMesh(this.far ? G.lo : G.hi, this.mats.crown, cells.length);
+      const shadow = new THREE.InstancedMesh(G.proxy, this.mats.shadow, cells.length);
       cells.forEach((k, n) => {
         const i = k % N, j = (k / N) | 0;
         const [x, z] = treePos(i, j);
@@ -169,10 +188,11 @@ export class VegetationView {
         trunk.setMatrixAt(n, m); crown.setMatrixAt(n, m);
       });
       const shadows = this.quality !== 'eco';
-      trunk.castShadow = crown.castShadow = shadows;
-      trunk.computeBoundingSphere(); crown.computeBoundingSphere();
-      this.group.add(trunk, crown);
-      this.batches.push({ sp, trunk, crown, cells });
+      trunk.castShadow = shadows; crown.castShadow = false;
+      shadow.instanceMatrix = crown.instanceMatrix; shadow.castShadow = shadows; shadow.visible = shadows;
+      trunk.computeBoundingSphere(); crown.computeBoundingSphere(); shadow.computeBoundingSphere();
+      this.group.add(trunk, crown, shadow);
+      this.batches.push({ sp, trunk, crown, shadow, cells });
     }
     this.rev = w.rev.trees + w.rev.height * 7;
     this.season = '';

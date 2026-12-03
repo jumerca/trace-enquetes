@@ -36,6 +36,27 @@ export function writeTurfHealth(s: GameState, data: Uint8Array, turf: TurfMap) {
   }
 }
 
+/** santé du gazon par trou, [fairway, green] de 0 à 1 : envoyée au shader comme simple tableau de valeurs */
+export const MAX_HOLES = 64;
+export function turfHealthValues(s: GameState, out: Float32Array) {
+  out.fill(0.8);
+  s.holes.forEach((h, k) => {
+    if (k >= MAX_HOLES) return;
+    const mowed = (h as { mowed?: number }).mowed;
+    const fresh = mowed !== undefined ? clamp(1 - (s.time.day - mowed) / 5, 0.6, 1) : 0.8;
+    out[k * 2] = Math.max(8, 255 * clamp(h.cond.fairway / 100, 0, 1) * fresh) / 255;
+    out[k * 2 + 1] = Math.max(8, 255 * clamp(h.cond.green / 100, 0, 1) * fresh) / 255;
+  });
+  return out;
+}
+
+/** carte fixe des gazons tondus : R = numéro du trou + 1, G = nature (0 aucun, 1 fairway/départ, 2 green, 3 practice) */
+export function writeTurfIndex(turf: TurfMap, out: Uint8Array) {
+  const n = turf.kind.length;
+  for (let p = 0; p < n; p++) { const k = turf.kind[p]; out[p * 4] = k === 0 || k === 3 ? 0 : Math.min(255, turf.hole[p] + 1); out[p * 4 + 1] = k; }
+  return out;
+}
+
 export function buildTerrainTexture(s: GameState, size: number, out?: Uint8Array, turf?: TurfMap): TexResult {
   const env = envById(s.envId);
   const P = env.palette;

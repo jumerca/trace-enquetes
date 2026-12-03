@@ -29,6 +29,10 @@ r.goal.target.set(fx ? Number(fx) : hub.x, 0, fz ? Number(fz) : hub.z);
 r.goal.dist = Number(q.get('d') ?? 600); r.goal.pitch = Number(q.get('p') ?? 0.8); r.goal.yaw = Number(q.get('y') ?? 0.7);
 // comparaison : ?post=0 coupe le rendu stylisé
 if (q.get('post') === '0') e.post = null;
+// mesures de coût : ?sh=0 sans ombres, ?ts=0 arbres sans ombre portée, ?veg=0 sans végétation
+if (q.get('sh') === '0') { (e as unknown as { renderer: { shadowMap: { enabled: boolean } } }).renderer.shadowMap.enabled = false; }
+if (q.get('ts') === '0') e.veg.group.traverse((o) => { o.castShadow = false; });
+if (q.get('veg') === '0') e.veg.group.visible = false;
 Object.assign(r, { target: r.goal.target.clone(), dist: r.goal.dist, pitch: r.goal.pitch, yaw: r.goal.yaw });
 let n = 0;
 // pose figée d'un golfeur pour contrôler les animations : ?pose=drive&t=1.2

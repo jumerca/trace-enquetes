@@ -96,9 +96,11 @@ export function GameScreen({ state, onQuit }: { state: GameState; onQuit: () => 
       const mul = SPEEDS[speedRef.current];
       let sim = dt * mul;
       const maxStep = mul >= 300 ? 3 : mul >= 30 ? 2 : 1;
-      while (!simBusy.current && sim > 1e-6 && performance.now() - t0 < 22 && !st.gameOver) { const d = Math.min(sim, maxStep); step(st, d); sim -= d; }
-      if (Engine.prof) (Engine.prof.sim ??= []).push(performance.now() - t0);
-      e.frame();
+      // budget de calcul par image limité : la fluidité de l'image passe avant la vitesse exacte du temps
+      while (!simBusy.current && sim > 1e-6 && performance.now() - t0 < 14 && !st.gameOver) { const d = Math.min(sim, maxStep); step(st, d); sim -= d; }
+      const simMs = performance.now() - t0;
+      if (Engine.prof) (Engine.prof.sim ??= []).push(simMs);
+      e.frame(simMs);
       // sons des coups proches de la caméra
       const cam = e.rig.target;
       for (const f of st.flights) {
@@ -206,7 +208,7 @@ export function GameScreen({ state, onQuit }: { state: GameState; onQuit: () => 
           <div className="kpi"><Icon n="smile" s={18} /><div><span className="l">Satisfaction</span><span className="v num">{Math.round(s.satisfaction)} %</span></div></div>
           <div className="kpi"><Icon n="star" s={18} c="none" /><div><span className="l">Réputation</span><span className="v num">{Math.round(s.reputation)} / 1000</span></div></div>
           <div className="kpi"><Icon n="staff" s={18} /><div><span className="l">Salariés</span><span className="v num">{s.staff.length}</span></div></div>
-          {prefs.fps && <div className="kpi"><div><span className="l">Images/s</span><span className="v num">{eng.current?.fps ?? 0}</span></div></div>}
+          {prefs.fps && <div className="kpi"><div><span className="l">Images/s · netteté</span><span className="v num">{eng.current?.fps ?? 0} · {eng.current?.resPct ?? 100} %{eng.current?.degrade ? ` · allégé ${eng.current.degrade}` : ''}</span></div></div>}
         </div>
         <div className="speed" role="group" aria-label="Vitesse de simulation">
           {SPEEDS.map((_, i) => (

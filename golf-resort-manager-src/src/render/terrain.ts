@@ -3,7 +3,7 @@
 import * as THREE from 'three';
 import type { GameState } from '../sim/state';
 import { N, CELL, WORLD, NO_WATER, hIdx, SN } from '../sim/world';
-import { buildTerrainTexture, writeTurfHealth, TurfMap } from './terrainTex';
+import { buildTerrainTexture, TurfMap, turfHealthValues, writeTurfIndex, MAX_HOLES } from './terrainTex';
 import { buildMasks, Masks } from './masks';
 import { envById } from '../data/environments';
 
@@ -15,6 +15,10 @@ export class TerrainView {
   texData: Uint8Array;
   texSize: number;
   turf: TurfMap;
+  /** carte fixe des gazons (trou et nature) et santé de chaque trou : la mise à jour de l'entretien ne touche qu'aux valeurs */
+  turfIdx: THREE.DataTexture;
+  private health = new Float32Array(MAX_HOLES * 2);
+  private healthU: THREE.Vector2[] = Array.from({ length: MAX_HOLES }, () => new THREE.Vector2(0.8, 0.8));
   material: THREE.MeshLambertMaterial;
   chunks: THREE.Mesh[] = [];
   water: THREE.Mesh | null = null;
@@ -44,13 +48,15 @@ export class TerrainView {
     this.tex.anisotropy = quality === 'eco' ? 1 : 8;
     this.tex.needsUpdate = true;
     this.material = new THREE.MeshLambertMaterial({ map: this.tex });
+    this.turfIdx = new THREE.DataTexture(writeTurfIndex(this.turf, new Uint8Array(this.texSize * this.texSize * 4)) as Uint8Array<ArrayBuffer>, this.texSize, this.texSize, THREE.RGBAFormat);
+    this.turfIdx.magFilter = THREE.NearestFilter; this.turfIdx.minFilter = THREE.NearestFilter; this.turfIdx.generateMipmaps = false; this.turfIdx.needsUpdate = true;
     const mk = buildMasks(s);
     const mtex = (d: Uint8Array) => { const t = new THREE.DataTexture(d as Uint8Array<ArrayBuffer>, SN, SN, THREE.RGBAFormat); t.magFilter = THREE.LinearFilter; t.minFilter = THREE.LinearFilter; t.generateMipmaps = false; t.needsUpdate = true; return t; };
     this.maskA = mtex(mk.a); this.maskB = mtex(mk.b); this.masks = mk;
     const P = envById(s.envId).palette;
     this.terrainU = {
       mA: { value: this.maskA }, mB: { value: this.maskB }, uSand: { value: new THREE.Color(P.sand).lerp(new THREE.Color('#D8C595'), 0.5) }, uPath: { value: new THREE.Color('#BDB3A0') }, uRoad: { value: new THREE.Color('#5E6166') },
-      uSnow: { value: 0 }, uFair: { value: new THREE.Color('#7FCB5B') }, uGreenCol: { value: new THREE.Color('#5BC45C') }, uTee: { value: new THREE.Color('#7AC757') }, uDead: { value: new THREE.Color('#A8A05C') },
+      uSnow: { value: 0 }, uFair: { value: new THREE.Color('#7FCB5B') }, uGreenCol: { value: new THREE.Color('#5BC45C') }, uTee: { value: new THREE.Color('#7AC757') }, uDead: { value: new THREE.Color('#A8A05C') }, uIdx: { value: this.turfIdx }, uHH: { value: this.healthU },
     };
     this.material.onBeforeCompile = (sh) => {
       Object.assign(sh.uniforms, this.terrainU);
@@ -58,7 +64,7 @@ export class TerrainView {
       sh.fragmentShader = sh.fragmentShader
         .replace('#include <common>', `#include <common>
 varying vec3 vWp;
-uniform sampler2D mA; uniform sampler2D mB; uniform vec3 uFair; uniform vec3 uGreenCol; uniform vec3 uTee; uniform vec3 uDead; uniform vec3 uSand; uniform vec3 uPath; uniform vec3 uRoad; uniform float uSnow;
+uniform sampler2D mA; uniform sampler2D mB; uniform sampler2D uIdx; uniform vec2 uHH[${MAX_HOLES}]; uniform vec3 uFair; uniform vec3 uGreenCol; uniform vec3 uTee; uniform vec3 uDead; uniform vec3 uSand; uniform vec3 uPath; uniform vec3 uRoad; uniform float uSnow;
 float edge(float v, float t){ float w = max(fwidth(v) * 0.8, 0.004); return smoothstep(t - w, t + w, v); }
 // bandes filtrées : transition sur un pixel, fondu vers la moyenne quand elles deviennent plus fines qu'un pixel
 float band(float v){ float w = fwidth(v); float t = abs(fract(v) - 0.5) * 2.0; float b = clamp((t - 0.5) / max(w * 2.0, 1e-4) + 0.5, 0.0, 1.0); return mix(b, 0.5, smoothstep(0.2, 0.45, w)); }
@@ -84,7 +90,9 @@ float vn(vec2 p){ vec2 i = floor(p), f = fract(p); f = f*f*(3.0-2.0*f); return m
   float mSand = edge(A.b, 0.5 + wob * 0.8);
   float mPath = edge(A.a, 0.36);
   float mRoad = edge(B.g, 0.5);
-  float health = texture2D(map, vMapUv).a;
+  vec2 ti = texture2D(uIdx, vMapUv).rg;
+  int hIx = clamp(int(ti.r * 255.0 + 0.5) - 1, 0, ${MAX_HOLES - 1}); int kd = int(ti.g * 255.0 + 0.5);
+  float health = kd == 3 ? 0.9 : kd == 0 ? 0.0 : kd == 2 ? uHH[hIx].y : uHH[hIx].x;
   float hk = smoothstep(0.12, 0.72, health);
   // ---- gazons tondus : fairway, premier rough, avant-green, green, départ
   vec3 rough = diffuseColor.rgb;
@@ -149,14 +157,16 @@ float vn(vec2 p){ vec2 i = floor(p), f = fract(p); f = f*f*(3.0-2.0*f); return m
 
   /** santé du gazon seule (tontes, usure quotidienne) : quelques millisecondes */
   refreshHealth() {
-    writeTurfHealth(this.s, this.texData, this.turf);
-    this.tex.needsUpdate = true;
+    turfHealthValues(this.s, this.health);
+    for (let k = 0; k < MAX_HOLES; k++) this.healthU[k].set(this.health[k * 2], this.health[k * 2 + 1]);
   }
 
   /** reconstruction complète (surfaces modifiées, saison, neige) */
   refreshTexture() {
     buildTerrainTexture(this.s, this.texSize, this.texData, this.turf);
     this.tex.needsUpdate = true;
+    if (this.turfIdx) { writeTurfIndex(this.turf, this.turfIdx.image.data as Uint8Array); this.turfIdx.needsUpdate = true; }
+    this.refreshHealth();
     buildMasks(this.s, this.masks);
     this.maskA.needsUpdate = true; this.maskB.needsUpdate = true;
     this.terrainU.uSnow.value = this.s.snowCover;

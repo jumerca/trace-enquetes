@@ -45,6 +45,7 @@ export class Engine {
   private s: GameState;
   private clock = new THREE.Clock();
   private realT = 0;
+  private frameN = 0;
   quality: Quality;
   /** rendu stylisé « maquette » (absent en qualité économique ou si l'appareil ne le permet pas) */
   post: StylePass | null = null;
@@ -63,6 +64,8 @@ export class Engine {
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
     this.renderer.toneMappingExposure = 1.05;
     this.renderer.shadowMap.enabled = quality !== 'eco';
+    // carte d'ombre recalculée une image sur deux (voir frame)
+    this.renderer.shadowMap.autoUpdate = false;
     this.renderer.shadowMap.type = quality === 'ultra' ? THREE.PCFSoftShadowMap : THREE.PCFShadowMap;
     this.rig = new CameraRig(canvas);
     this.rig.groundAt = (x, z) => heightAt(this.s.world, x, z);
@@ -163,7 +166,11 @@ export class Engine {
 
   /** résolution de rendu : celle de l'écran (plafonnée), réduite automatiquement si l'appareil n'arrive pas à suivre */
   private resScale = 1;
-  private perf = { t: 0, n: 0, good: 0, cool: 0 };
+  /** allègement progressif quand l'appareil peine : 1 sans occlusion ambiante, 2 sans rendu stylisé, puis résolution */
+  degrade = 0;
+  private perf = { t: 0, n: 0, sim: 0, good: 0, cool: 0 };
+  /** part de la résolution de l'écran réellement rendue (en %) */
+  get resPct() { return Math.round((this.renderer.getPixelRatio() / (window.devicePixelRatio || 1)) * 100); }
   private pixelRatio() {
     const dpr = window.devicePixelRatio || 1;
     const cap = this.quality === 'ultra' ? 2.5 : this.quality === 'balanced' ? 2 : 1.5;
@@ -175,13 +182,20 @@ export class Engine {
     if (document.hidden || dt <= 0 || dt >= 0.25) return;
     P.t += dt; P.n++;
     if (P.t < 1.5) return;
-    const fps = P.n / P.t;
-    P.t = 0; P.n = 0;
+    // cadence du seul affichage : le temps passé à calculer la simulation (vitesses rapides) n'est pas compté, sinon
+    // on dégraderait l'image sans rien gagner
+    const fps = P.n / Math.max(0.2, P.t - P.sim);
+    P.t = 0; P.n = 0; P.sim = 0;
     if (P.cool > 0) { P.cool--; return; }
     const before = this.renderer.getPixelRatio();
-    if (fps < 42 && this.resScale > 0.5) { this.resScale = Math.max(0.5, this.resScale * 0.82); P.good = 0; }
-    else if (fps > 56) { if (++P.good >= 3 && this.resScale < 1) { this.resScale = Math.min(1, this.resScale * 1.12); P.good = 0; } }
-    else P.good = 0;
+    if (fps < 42) {
+      P.good = 0;
+      // d'abord les effets coûteux, la netteté en dernier, et jamais en dessous de 70 %
+      if (this.post && this.degrade < 2) { this.degrade++; P.cool = 1; }
+      else if (this.resScale > 0.7) this.resScale = Math.max(0.7, this.resScale * 0.85);
+    } else if (fps > 56) {
+      if (++P.good >= 3) { P.good = 0; if (this.resScale < 1) this.resScale = Math.min(1, this.resScale * 1.12); else if (this.degrade > 0) { this.degrade--; P.cool = 1; } }
+    } else P.good = 0;
     const r = this.pixelRatio();
     if (Math.abs(r - before) > 0.01) { this.renderer.setPixelRatio(r); this.resize(); P.cool = 1; }
   }
@@ -205,8 +219,10 @@ export class Engine {
   }
 
   /** une image */
-  frame() {
+  /** simMs : temps passé à calculer la simulation juste avant cette image (exclu de la mesure de cadence) */
+  frame(simMs = 0) {
     const dt = Math.min(0.1, this.clock.getDelta());
+    this.perf.sim += simMs / 1000;
     this.realT += dt;
     const s = this.s;
     this.fpsAcc += dt; this.fpsN++;
@@ -247,7 +263,7 @@ export class Engine {
       if (Math.abs(ck - this.lastTex.cond) > 0.4) { this.terrain.refreshHealth(); this.lastTex.cond = ck; }
     }
     mark('terrain');
-    this.veg.update();
+    this.veg.update(this.rig.dist);
     this.syncBuildings();
     mark('veg+bld');
     this.terrain.uniforms.uTime.value = this.realT;
@@ -258,13 +274,15 @@ export class Engine {
     mark('dyn');
     this.selection();
     this.weatherFx(dt);
-    if (this.post) {
+    // ombres : une image sur deux suffit (le soleil bouge lentement) ; la carte précédente reste cohérente entre-temps
+    if ((this.frameN++ & 1) === 0) this.renderer.shadowMap.needsUpdate = true;
+    if (this.post && this.degrade < 2) {
       const d = this.rig.dist;
       // encre plus marquée en vue de gestion, plus discrète dans les vues rapprochées
       const iso = Math.max(0, Math.min(1, (this.rig.fov - 32) / (8 - 32)));
       const hpx = this.renderer.getContext().drawingBufferHeight || 800;
       const mpp = (2 * this.rig.camDist * Math.tan((this.rig.fov / 2) * Math.PI / 180)) / hpx;
-      this.post.render(this.renderer, this.scene, this.rig.cam, { edge: 0.12 + d * 0.004, ink: 0.55 + 0.3 * iso, ao: 1, mpp });
+      this.post.render(this.renderer, this.scene, this.rig.cam, { edge: 0.12 + d * 0.004, ink: 0.55 + 0.3 * iso, ao: this.degrade >= 1 ? 0 : 1, mpp });
     } else this.renderer.render(this.scene, this.rig.cam);
     mark('render');
   }
