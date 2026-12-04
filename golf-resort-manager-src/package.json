@@ -1,7 +1,7 @@
 {
   "name": "golf-resort-manager",
   "private": true,
-  "version": "0.8.1",
+  "version": "0.8.2",
   "type": "module",
   "description": "Golf Resort Manager — JLG Creative",
   "scripts": {

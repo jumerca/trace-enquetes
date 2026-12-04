@@ -45,7 +45,6 @@ export class Engine {
   private s: GameState;
   private clock = new THREE.Clock();
   private realT = 0;
-  private frameN = 0;
   quality: Quality;
   /** rendu stylisé « maquette » (absent en qualité économique ou si l'appareil ne le permet pas) */
   post: StylePass | null = null;
@@ -164,11 +163,13 @@ export class Engine {
     return g;
   }
 
-  /** résolution de rendu : celle de l'écran (plafonnée), réduite automatiquement si l'appareil n'arrive pas à suivre */
+  /** résolution de rendu : celle de l'écran (plafonnée), réduite seulement si l'appareil est vraiment trop lent */
   private resScale = 1;
-  /** allègement progressif quand l'appareil peine : 1 sans occlusion ambiante, 2 sans rendu stylisé, puis résolution */
+  /** allègement quand l'appareil peine vraiment, par paliers sans retour en arrière pendant la partie (une image
+   *  qui change d'aspect toutes les quelques secondes est pire qu'une image un peu plus simple mais stable) :
+   *  1 sans occlusion ambiante, 2 et 3 résolution 85 % puis 75 %, 4 sans rendu stylisé */
   degrade = 0;
-  private perf = { t: 0, n: 0, sim: 0, good: 0, cool: 0 };
+  private perf = { t: 0, n: 0, sim: 0, bad: 0, warm: 4 };
   /** part de la résolution de l'écran réellement rendue (en %) */
   get resPct() { return Math.round((this.renderer.getPixelRatio() / (window.devicePixelRatio || 1)) * 100); }
   private pixelRatio() {
@@ -177,33 +178,36 @@ export class Engine {
     const base = Math.min(dpr, cap);
     return Math.max(Math.min(1, base), base * this.resScale);
   }
+  /** reprend la mesure de zéro (chargement, retour dans l'onglet, changement de taille) */
+  rewarm(sec = 3) { const P = this.perf; P.t = 0; P.n = 0; P.sim = 0; P.bad = 0; P.warm = Math.max(P.warm, sec); }
   private adaptResolution(dt: number) {
     const P = this.perf;
-    if (document.hidden || dt <= 0 || dt >= 0.25) return;
+    if (document.hidden || dt <= 0) return;
+    if (dt >= 0.25) { this.rewarm(2); return; }
+    if (P.warm > 0) { P.warm -= dt; return; }
     P.t += dt; P.n++;
-    if (P.t < 1.5) return;
-    // cadence du seul affichage : le temps passé à calculer la simulation (vitesses rapides) n'est pas compté, sinon
-    // on dégraderait l'image sans rien gagner
+    if (P.t < 2) return;
+    // cadence du seul affichage : le temps passé à calculer la simulation (vitesses rapides) n'est pas compté
     const fps = P.n / Math.max(0.2, P.t - P.sim);
     P.t = 0; P.n = 0; P.sim = 0;
-    if (P.cool > 0) { P.cool--; return; }
-    const before = this.renderer.getPixelRatio();
-    if (fps < 42) {
-      P.good = 0;
-      // d'abord les effets coûteux, la netteté en dernier, et jamais en dessous de 70 %
-      if (this.post && this.degrade < 2) { this.degrade++; P.cool = 1; }
-      else if (this.resScale > 0.7) this.resScale = Math.max(0.7, this.resScale * 0.85);
-    } else if (fps > 56) {
-      if (++P.good >= 3) { P.good = 0; if (this.resScale < 1) this.resScale = Math.min(1, this.resScale * 1.12); else if (this.degrade > 0) { this.degrade--; P.cool = 1; } }
-    } else P.good = 0;
+    // seuil bas : un téléphone bridé à 30 images/s (économie d'énergie) ne doit pas faire baisser la qualité
+    if (fps >= 26 || this.degrade >= 4 || this.quality === 'eco') { P.bad = 0; return; }
+    if (++P.bad < 2) return;
+    P.bad = 0;
+    this.degrade++;
+    if (this.degrade === 1 && !this.post) this.degrade = 2;
+    if (this.degrade === 2) this.resScale = 0.85;
+    if (this.degrade === 3) this.resScale = 0.75;
     const r = this.pixelRatio();
-    if (Math.abs(r - before) > 0.01) { this.renderer.setPixelRatio(r); this.resize(); P.cool = 1; }
+    if (Math.abs(r - this.renderer.getPixelRatio()) > 0.01) { this.renderer.setPixelRatio(r); this.resize(); }
+    P.warm = 2;
   }
 
   resize() {
     const w = this.canvas.clientWidth, h = this.canvas.clientHeight;
     this.renderer.setSize(w, h, false);
     this.rig.resize(w, h);
+    this.rewarm(2);
   }
 
   setQuality(q: Quality) {
@@ -211,7 +215,7 @@ export class Engine {
     this.quality = q;
     this.renderer.shadowMap.enabled = q !== 'eco';
     this.sun.castShadow = q !== 'eco';
-    this.resScale = 1;
+    this.resScale = 1; this.degrade = 0; this.rewarm(3);
     this.setupPost();
     this.renderer.setPixelRatio(this.pixelRatio());
     this.setState(this.s);
@@ -221,12 +225,12 @@ export class Engine {
   /** une image */
   /** simMs : temps passé à calculer la simulation juste avant cette image (exclu de la mesure de cadence) */
   frame(simMs = 0) {
-    const dt = Math.min(0.1, this.clock.getDelta());
+    const rawDt = this.clock.getDelta(), dt = Math.min(0.1, rawDt);
     this.perf.sim += simMs / 1000;
     this.realT += dt;
     const s = this.s;
     this.fpsAcc += dt; this.fpsN++;
-    this.adaptResolution(dt);
+    this.adaptResolution(rawDt);
     if (this.fpsAcc > 1) { this.fps = Math.round(this.fpsN / this.fpsAcc); this.fpsAcc = 0; this.fpsN = 0; }
     // suivi
     if (this.follow) {
@@ -274,9 +278,10 @@ export class Engine {
     mark('dyn');
     this.selection();
     this.weatherFx(dt);
-    // ombres : une image sur deux suffit (le soleil bouge lentement) ; la carte précédente reste cohérente entre-temps
-    if ((this.frameN++ & 1) === 0) this.renderer.shadowMap.needsUpdate = true;
-    if (this.post && this.degrade < 2) {
+    // ombres recalculées à chaque image : un coût régulier donne une cadence régulière (une image sur deux
+    // alternait images lourdes et légères, d'où des à-coups)
+    this.renderer.shadowMap.needsUpdate = true;
+    if (this.post && this.degrade < 4) {
       const d = this.rig.dist;
       // encre plus marquée en vue de gestion, plus discrète dans les vues rapprochées
       const iso = Math.max(0, Math.min(1, (this.rig.fov - 32) / (8 - 32)));

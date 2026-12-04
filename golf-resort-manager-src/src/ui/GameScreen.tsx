@@ -100,6 +100,8 @@ export function GameScreen({ state, onQuit }: { state: GameState; onQuit: () => 
       while (!simBusy.current && sim > 1e-6 && performance.now() - t0 < 14 && !st.gameOver) { const d = Math.min(sim, maxStep); step(st, d); sim -= d; }
       const simMs = performance.now() - t0;
       if (Engine.prof) (Engine.prof.sim ??= []).push(simMs);
+      // pendant une simulation accélérée en arrière-plan, la lenteur ne vient pas de l'affichage : on ne la mesure pas
+      if (simBusy.current) e.rewarm(2);
       e.frame(simMs);
       // sons des coups proches de la caméra
       const cam = e.rig.target;

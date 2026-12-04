@@ -114,16 +114,8 @@ export function foliage(sp: TreeSpecies, se: string, k: number, out: THREE.Color
 }
 
 interface Batch { sp: TreeSpecies; trunk: THREE.InstancedMesh; crown: THREE.InstancedMesh; shadow: THREE.InstancedMesh; cells: number[] }
+/** proxy : silhouette d'ombre, la version allégée du houppier (mêmes boules, moins de faces) : ombres rondes et peu coûteuses */
 interface SpeciesGeo { trunk: THREE.BufferGeometry; hi: THREE.BufferGeometry; lo: THREE.BufferGeometry; proxy: THREE.BufferGeometry }
-
-/** silhouette d'ombre : un seul ellipsoïde à 20 faces qui enveloppe le houppier (l'ombre portée n'a pas besoin de détail) */
-function shadowProxy(crown: THREE.BufferGeometry) {
-  crown.computeBoundingBox();
-  const b = crown.boundingBox!, c = b.getCenter(new THREE.Vector3()), sz = b.getSize(new THREE.Vector3());
-  const g = new THREE.IcosahedronGeometry(0.5, 0).scale(sz.x * 0.92, sz.y * 0.92, sz.z * 0.92).translate(c.x, c.y, c.z);
-  g.deleteAttribute('uv'); g.deleteAttribute('normal');
-  return g;
-}
 
 export class VegetationView {
   group = new THREE.Group();
@@ -169,7 +161,7 @@ export class VegetationView {
       const sp = TREE_KINDS[Number(key.split(':')[0]) - 1];
       if (!this.geos.has(sp)) {
         const [tg, hi] = speciesGeo(sp, low), lo = low ? hi : speciesGeo(sp, true)[1];
-        this.geos.set(sp, { trunk: tg, hi, lo, proxy: shadowProxy(hi) });
+        this.geos.set(sp, { trunk: tg, hi, lo, proxy: lo });
       }
       const G = this.geos.get(sp)!;
       const trunk = new THREE.InstancedMesh(G.trunk, this.mats.trunk, cells.length);
