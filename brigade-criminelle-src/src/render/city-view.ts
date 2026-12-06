@@ -2,14 +2,14 @@
 // passages piétons, voie ferrée, rivière animée, bâtiments détaillés selon le quartier, éclairage
 // public, circulation sur voies (conduite à droite, distances de sécurité, virages), piétons qui
 // marchent sur les trottoirs et traversent aux passages, véhicules de police en mission.
-import { Container, Graphics, Sprite, Text } from 'pixi.js';
+import { CanvasSource, Container, Graphics, Sprite, Text, Texture } from 'pixi.js';
 import { hash2, valueNoise } from '../core/rng';
 import { calendar, daylight } from '../sim/calendar';
 import { districtActivity, placeOpen, roadPath, T } from '../sim/city';
 import type { DistrictId, GameState, Place } from '../sim/types';
 import type { CharSpec, Dir } from './art';
 import { economyMode, type View } from './engine';
-import { charTexture, iso, mix, poly, shadeN, TH, TW, vehTexture } from './iso';
+import { box, charTexture, iso, mix, poly, shadeN, TH, TW, vehTexture } from './iso';
 
 export interface CityCallbacks { onCase(id: string): void; onPlace(id: string): void }
 
@@ -26,6 +26,22 @@ type Light = 'v' | 'o' | 'r';
 /** Personne liée à une affaire, suivie individuellement sur la carte (domicile, travail, sorties). */
 interface Actor { pid: string; caseId: string; s: Sprite; tag: Text; spec: CharSpec; pts: Pt[]; seg: number; t: number; x: number; y: number; goal: string; tk?: number; hidden: boolean }
 const CYCLE = 16;
+let cloudTex: Texture | null = null;
+/** Tache douce (dégradé radial) pour les ombres de nuages. */
+function cloudTexture(): Texture {
+  if (cloudTex) return cloudTex;
+  const cv = document.createElement('canvas');
+  cv.width = cv.height = 128;
+  const ctx = cv.getContext('2d')!;
+  for (const [x, y, r] of [[64, 64, 52], [40, 70, 34], [88, 60, 38], [64, 44, 30]]) {
+    const gr = ctx.createRadialGradient(x, y, 0, x, y, r);
+    gr.addColorStop(0, 'rgba(255,255,255,0.55)'); gr.addColorStop(1, 'rgba(255,255,255,0)');
+    ctx.fillStyle = gr; ctx.fillRect(0, 0, 128, 128);
+  }
+  cloudTex = new Texture({ source: new CanvasSource({ resource: cv, scaleMode: 'linear' }) });
+  return cloudTex;
+}
+const SKIRT = 90; // épaisseur de la tranche de terrain (effet maquette)
 
 const INK = 0x1d1a17;
 
@@ -72,21 +88,40 @@ export class CityView implements View {
   private clock = 0;
   private actors = new Map<string, Actor>();
   private lastActors = 0;
+  // ambiance : ombres de nuages, train, bateaux, plaques de quartier à taille constante
+  private clouds = new Container();
+  private cloudList: { s: Sprite; vx: number; vy: number }[] = [];
+  private districtLabels = new Container();
+  private viewW = 2000;
+  private railPath: Pt[] = [];
+  private train = new Graphics();
+  private trainT = -1;
+  private nextTrain = 4000;
+  private boats: { g: Graphics; x: number; y: number; dx: number; dy: number; v: number }[] = [];
+  private beams = new Graphics();
+  private detail: Graphics | null = null;
   speed = 1;
 
   constructor(private get: () => GameState, private cb: CityCallbacks) {
     this.objects.sortableChildren = true;
-    this.root.addChild(this.ground, this.extra, this.water, this.objects, this.markers, this.labels);
+    this.root.addChild(this.ground, this.extra, this.water, this.objects, this.clouds, this.districtLabels, this.markers, this.labels);
+    this.train.zIndex = 0;
   }
 
   bounds() {
     const st = this.get();
     const [l] = iso(0, st.city.h), [r] = iso(st.city.w, 0);
     const [, b] = iso(st.city.w, st.city.h);
-    return { x: l, y: -80, w: r - l, h: b + 80 };
+    return { x: l, y: -80, w: r - l, h: b + 80 + SKIRT };
   }
   night() { const st = this.get(); return (1 - daylight(st.startYear, st.minute)) * 0.78; }
   outdoor() { return 1; }
+  footprint() {
+    const { w, h } = this.get().city;
+    const D = SKIRT;
+    const P = (x: number, y: number, z = 0) => iso(x, y, z);
+    return [...P(0, 0), ...P(w, 0), ...P(w, 0, -D), ...P(w, h, -D), ...P(0, h, -D), ...P(0, h)];
+  }
 
   private tileOf(i: number): Pt { const w = this.get().city.w; return { x: i % w, y: Math.floor(i / w) }; }
 
@@ -165,6 +200,7 @@ export class CityView implements View {
       for (let y = 0; y < city.h; y++) for (let x = 0; x < w; x++) if (city.tiles[y * w + x] === T.herbe && hash2(x, y, 1) > 0.8) { const [a, b] = iso(x + 0.7, y + 0.3); det.circle(a, b, 1.5).fill(hash2(x, y, 2) > 0.5 ? 0xf0e070 : 0xf0b0c8); }
     }
     this.extra.addChild(det);
+    this.detail = det;
     // 4) berges, eau, ponts
     for (const i of this.waterTiles) {
       const { x, y } = this.tileOf(i);
@@ -236,6 +272,8 @@ export class CityView implements View {
     }
     this.drawSignals();
     this.extra.addChild(lines);
+    // tranche de terrain sous la carte (maquette) : strates, eau et routes coupées
+    this.skirt(st, g, grass);
     // 6) voie ferrée : ballast, traverses, rails
     const rails = new Graphics();
     for (let i = 0; i < city.tiles.length; i++) {
@@ -290,18 +328,176 @@ export class CityView implements View {
       l.circle(a + 7, b - 36, 5).fill({ color: 0xffe6a8, alpha: 0.9 });
       this.lights.addChild(l);
     }
-    // 9) noms des quartiers (cartouches)
+    // 9) noms des quartiers (plaques émaillées, taille constante à l'écran)
+    this.districtLabels.removeChildren().forEach((c) => c.destroy({ children: true }));
     for (const d of city.districts) {
       if (d.id === 'axes') continue;
       const [cx, cy] = iso(d.x + d.w / 2, d.y + d.h / 2);
       const c = new Container();
-      const t = new Text({ text: d.name.toUpperCase(), style: { fontSize: 13, fill: 0xfaf4e6, fontWeight: '700', letterSpacing: 1.5, fontFamily: 'Georgia, serif' }, resolution: 3 });
+      const t = new Text({ text: d.name, style: { fontSize: 13, fill: 0xffffff, fontWeight: '700', letterSpacing: 0.4, fontFamily: 'Inter, system-ui, sans-serif' }, resolution: 3 });
       t.anchor.set(0.5);
       const bg = new Graphics();
-      bg.roundRect(-t.width / 2 - 8, -11, t.width + 16, 22, 11).fill({ color: 0x161d2b, alpha: 0.72 }).stroke({ width: 1, color: 0xd89a3a, alpha: 0.8 });
+      const W = t.width + 22;
+      bg.roundRect(-W / 2 + 1.5, -10, W, 23, 6).fill({ color: 0x000000, alpha: 0.28 });
+      bg.roundRect(-W / 2, -12, W, 23, 6).fill(0x23468c).stroke({ width: 2, color: 0xffffff });
+      bg.roundRect(-W / 2 + 3, -9, W - 6, 17, 4).stroke({ width: 0.8, color: 0xb9c8e6, alpha: 0.7 });
+      t.position.set(0, -0.5);
       c.addChild(bg, t);
-      c.position.set(cx, cy - 60);
-      this.labels.addChild(c);
+      c.position.set(cx, cy - 40);
+      this.districtLabels.addChild(c);
+    }
+    this.setupAmbience(st);
+  }
+
+  /** Tranche de terrain le long des bords sud (vus de face) : sol, strates, roche ; l'eau et les
+   * routes sont « coupées » proprement, comme sur une maquette. */
+  private skirt(st: GameState, g: Graphics, grass: number) {
+    const city = st.city, w = city.w, h = city.h;
+    const D = SKIRT;
+    const strata = [[0, 8, 0x6b5136], [8, 30, 0x8a6a46], [30, 52, 0x9c7c55], [52, 72, 0x857560], [72, D, 0x6e6458]] as const;
+    const face = (ax: number, ay: number, bx: number, by: number, tile: number, shadeF: number) => {
+      const top = tile === T.eau ? 0x3f6f8f : tile === T.route ? ASPHALT : tile === T.rail ? 0x8a8072 : mix(grass, 0x3d5e30, 0.3);
+      const [x1, y1] = iso(ax, ay), [x2, y2] = iso(bx, by);
+      for (const [z0, z1, col] of strata) {
+        const c0 = tile === T.eau && z0 < 40 ? (z0 < 8 ? 0x4f86a8 : 0x2f5a78) : col;
+        g.poly([x1, y1 + z0, x2, y2 + z0, x2, y2 + z1, x1, y1 + z1]).fill(shadeN(c0, shadeF));
+      }
+      g.poly([x1, y1, x2, y2, x2, y2 + 5, x1, y1 + 5]).fill(shadeN(top, shadeF * 0.95));
+      // cailloux dans la roche
+      for (let k = 0; k < 3; k++) {
+        const u = hash2(ax * 7 + k, ay * 3, 61), v = 40 + hash2(ax, ay + k, 62) * (D - 48);
+        g.ellipse(x1 + (x2 - x1) * u, y1 + (y2 - y1) * u + v, 2.2, 1.3).fill({ color: 0x5a5248, alpha: 0.55 });
+      }
+    };
+    for (let x = 0; x < w; x++) face(x, h, x + 1, h, city.tiles[(h - 1) * w + x], 0.92);
+    for (let y = 0; y < h; y++) face(w, y, w, y + 1, city.tiles[y * w + w - 1], 0.74);
+    const [sx, sy] = iso(w, h), [wx, wy] = iso(0, h), [ex, ey] = iso(w, 0);
+    g.moveTo(wx, wy).lineTo(sx, sy).lineTo(ex, ey).stroke({ width: 1.5, color: 0xffffff, alpha: 0.18 });
+    g.moveTo(wx, wy + D).lineTo(sx, sy + D).lineTo(ex, ey + D).stroke({ width: 2, color: 0x2a2520, alpha: 0.8 });
+    g.moveTo(sx, sy).lineTo(sx, sy + D).stroke({ width: 1, color: 0x2a2520, alpha: 0.5 });
+    // ombre portée de la maquette
+    g.poly([wx + 10, wy + D + 6, sx, sy + D + 14, ex + 10, ey + D + 6, sx + 10, sy + D + 2]).fill({ color: 0x000000, alpha: 0.12 });
+  }
+
+  /** Ombres de nuages, train et bateaux (initialisés à chaque reconstruction). */
+  private setupAmbience(st: GameState) {
+    const city = st.city, w = city.w, h = city.h;
+    for (const c of this.cloudList) c.s.destroy();
+    this.cloudList = [];
+    this.clouds.removeChildren();
+    const tex = cloudTexture();
+    const n = economyMode() ? 3 : 7;
+    for (let i = 0; i < n; i++) {
+      const sp = new Sprite(tex);
+      sp.anchor.set(0.5);
+      sp.tint = 0x1a2430;
+      sp.scale.set(2.2 + Math.random() * 2.4, 1.1 + Math.random() * 1.2);
+      const [x, y] = iso(Math.random() * w, Math.random() * h);
+      sp.position.set(x, y);
+      this.clouds.addChild(sp);
+      this.cloudList.push({ s: sp, vx: 9 + Math.random() * 6, vy: 3 + Math.random() * 3 });
+    }
+    // voie ferrée : suite ordonnée de cases, d'une extrémité à l'autre
+    const rails = new Set(city.tiles.map((t, i) => (t === T.rail ? i : -1)).filter((i) => i >= 0));
+    this.railPath = [];
+    const nb = (i: number) => [i - 1, i + 1, i - w, i + w].filter((j) => rails.has(j) && Math.abs((j % w) - (i % w)) <= 1);
+    const start = [...rails].find((i) => nb(i).length === 1) ?? [...rails][0];
+    if (start !== undefined) {
+      const seen = new Set<number>([start]);
+      let cur: number | undefined = start;
+      while (cur !== undefined) {
+        this.railPath.push({ x: (cur % w) + 0.5, y: Math.floor(cur / w) + 0.5 });
+        cur = nb(cur).find((j) => !seen.has(j));
+        if (cur !== undefined) seen.add(cur);
+      }
+    }
+    // (les objets de la scène précédente ont été détruits par la reconstruction)
+    this.train = new Graphics();
+    (this.train as Graphics & { dyn?: boolean }).dyn = true;
+    this.objects.addChild(this.train);
+    this.trainT = -1;
+    // faisceaux des phares (calque de lumière, redessiné à chaque image)
+    this.beams = new Graphics();
+    (this.beams as Graphics & { dyn?: boolean }).dyn = true;
+    this.lights.addChild(this.beams);
+    // bateaux sur la rivière
+    this.boats = [];
+    const water = this.waterTiles;
+    if (water.length > 20) {
+      const xs = water.map((i) => i % w), ys = water.map((i) => Math.floor(i / w));
+      const alongX = Math.max(...xs) - Math.min(...xs) > Math.max(...ys) - Math.min(...ys);
+      for (let k = 0; k < (economyMode() ? 1 : 3); k++) {
+        const i = water[Math.floor(Math.random() * water.length)];
+        const g = new Graphics();
+        (g as Graphics & { dyn?: boolean }).dyn = true;
+        this.objects.addChild(g);
+        this.boats.push({ g, x: (i % w) + 0.5, y: Math.floor(i / w) + 0.5, dx: alongX ? (Math.random() < 0.5 ? 1 : -1) : 0, dy: alongX ? 0 : (Math.random() < 0.5 ? 1 : -1), v: 0.25 + Math.random() * 0.2 });
+      }
+    }
+  }
+
+  private isWater(x: number, y: number) {
+    const c = this.get().city;
+    return x >= 0 && y >= 0 && x < c.w && y < c.h && c.tiles[Math.floor(y) * c.w + Math.floor(x)] === T.eau && !this.road.has(Math.floor(y) * c.w + Math.floor(x));
+  }
+
+  private animateAmbience(dt: number, time: number, k: number) {
+    const st = this.get();
+    const city = st.city;
+    // nuages : dérive lente, recyclés en amont
+    const day = daylight(st.startYear, st.minute);
+    const cover = ({ clair: 0.5, nuageux: 1, pluie: 1.2, orage: 1.3, neige: 1, brouillard: 0.3 } as Record<string, number>)[st.weather.kind] ?? 0.6;
+    this.clouds.alpha = 0.16 * day * cover;
+    const [minX] = iso(0, city.h), [maxX] = iso(city.w, 0), [, maxY] = iso(city.w, city.h);
+    for (const c of this.cloudList) {
+      c.s.x += c.vx * dt * k; c.s.y += c.vy * dt * k;
+      if (c.s.x > maxX + 300 || c.s.y > maxY + 200) { c.s.x = minX - 300 + Math.random() * 200; c.s.y = -100 + Math.random() * maxY * 0.6; }
+    }
+    // train de passage (régional, voitures selon l'époque)
+    const tg = this.train;
+    tg.clear();
+    if (this.railPath.length > 6) {
+      if (this.trainT < 0 && time > this.nextTrain) { this.trainT = 0; }
+      if (this.trainT >= 0) {
+        this.trainT += dt * k * 2.2;
+        const P = this.railPath, L = P.length;
+        const year = calendar(st.startYear, st.minute).year;
+        const body = year < 1990 ? 0x3a6a4a : year < 2010 ? 0xd8d4c8 : 0xe8e8ee;
+        const stripe = year < 1990 ? 0xd8c070 : year < 2010 ? 0x2a5aa8 : 0xc8202a;
+        let maxSeg = 0;
+        for (let car = 0; car < 4; car++) {
+          const t = this.trainT - car * 1.15;
+          if (t < 0 || t >= L - 1) continue;
+          const i = Math.floor(t), f = t - i;
+          const a = P[i], b = P[Math.min(L - 1, i + 1)];
+          const x = a.x + (b.x - a.x) * f, y = a.y + (b.y - a.y) * f;
+          const along = Math.abs(b.x - a.x) > Math.abs(b.y - a.y);
+          const lw = along ? 1.0 : 0.36, ld = along ? 0.36 : 1.0;
+          box(tg, x - lw / 2, y - ld / 2, lw, ld, 16, car === 0 ? shadeN(body, 0.9) : body, 0);
+          const [p0, q0] = iso(x - lw / 2, y + ld / 2, 6), [p1, q1] = iso(x + lw / 2, y + ld / 2, 6);
+          tg.moveTo(p0, q0).lineTo(p1, q1).stroke({ width: 2, color: stripe });
+          const [wa, wb] = iso(x - lw / 2 + 0.08, y + ld / 2, 11), [wc, wd] = iso(x + lw / 2 - 0.08, y + ld / 2, 11);
+          tg.moveTo(wa, wb).lineTo(wc, wd).stroke({ width: 3, color: 0x2a3440, alpha: 0.85 });
+          maxSeg = Math.max(maxSeg, x + y);
+        }
+        tg.zIndex = maxSeg * 10 + 0.7;
+        if (this.trainT - 4 * 1.15 > L) { this.trainT = -1; this.nextTrain = time + 25000 + Math.random() * 30000; }
+      }
+    }
+    // bateaux : glissent le long de la rivière, font demi-tour aux berges
+    for (const b of this.boats) {
+      const nx = b.x + b.dx * b.v * dt * k, ny = b.y + b.dy * b.v * dt * k;
+      if (!this.isWater(nx + b.dx * 0.6, ny + b.dy * 0.6)) { b.dx = -b.dx; b.dy = -b.dy; }
+      else { b.x = nx; b.y = ny; }
+      const g = b.g;
+      g.clear();
+      const alongX = b.dx !== 0;
+      const lw = alongX ? 0.7 : 0.28, ld = alongX ? 0.28 : 0.7;
+      const [cx, cy] = iso(b.x, b.y);
+      g.ellipse(cx, cy + 2, 18, 7).fill({ color: 0xcfe4f0, alpha: 0.25 + 0.1 * Math.sin(time / 300) });
+      box(g, b.x - lw / 2, b.y - ld / 2, lw, ld, 5, 0x6a3a2a, -2);
+      box(g, b.x - lw / 4, b.y - ld / 4, lw / 2, ld / 2, 7, 0xf0ece0, 3);
+      g.zIndex = (b.x + b.y) * 10 + 0.3;
     }
   }
 
@@ -793,12 +989,14 @@ export class CityView implements View {
 
   viewport(x: number, y: number, w: number, h: number) {
     this.view = { x: x - 120, y: y - 160, w: w + 240, h: h + 320 };
+    this.viewW = w;
   }
 
   /** Masque les objets fixes hors de l'écran (gain important quand on est zoomé). */
   private cull() {
     if (!this.statics.length) {
       for (const o of [...this.objects.children, ...this.lights.children]) {
+        if ((o as Container & { dyn?: boolean }).dyn) continue;
         const b = o.getLocalBounds();
         this.statics.push({ o: o as Container, x0: b.minX, y0: b.minY, x1: b.maxX, y1: b.maxY });
       }
@@ -821,12 +1019,19 @@ export class CityView implements View {
       for (const p of this.peds) { p.seg = Math.floor(Math.random() * Math.max(1, p.pts.length - 2)); p.fade = 1; }
     }
     if (time - this.lastSpawn > 250) { this.lastSpawn = time; this.spawn(st); }
+    // plaques de quartier : lisibles à tous les niveaux de zoom, masquées de très près
+    const ls = Math.max(0.85, Math.min(2.1, this.viewW / 1500));
+    for (const c of this.districtLabels.children) c.scale.set(ls);
+    this.districtLabels.alpha = this.viewW < 700 ? 0 : Math.min(1, (this.viewW - 700) / 300);
+    // niveau de détail : touffes d'herbe et sillons inutiles quand on voit toute la ville
+    if (this.detail && !this.detail.destroyed) this.detail.visible = this.viewW < 1900;
     if (time - this.lastMarkers > 50) { this.lastMarkers = time; this.drawMarkers(st, time); this.cull(); }
     const dt = Math.min(0.1, dtMs / 1000);
     const k = Math.min(3, Math.max(1, Math.sqrt(this.speed || 1)));
     if (Math.floor(time / 80) !== Math.floor((time - dtMs) / 80)) this.animateWater(time);
     const lightsOn = daylight(st.startYear, st.minute) < 0.45;
     this.clock += dt * k;
+    this.animateAmbience(dt, time, k);
     this.drawSignals();
     if (time - this.lastActors > 400) { this.lastActors = time; this.updateActors(st); }
     // voitures : avance le long de la trajectoire, distance de sécurité
@@ -889,6 +1094,17 @@ export class CityView implements View {
       const [sx, sy] = iso(c.x, c.y);
       c.s.position.set(sx, sy);
       c.s.zIndex = (c.x + c.y) * 10 + 0.6;
+    }
+    // phares la nuit : faisceau devant chaque véhicule en mouvement
+    const bm = this.beams;
+    if (!bm.destroyed) {
+      bm.clear();
+      if (lightsOn) for (const c of this.cars) {
+        if (c.parked || c.s.alpha < 0.3) continue;
+        const [x0, y0] = iso(c.x + c.hx * 0.35, c.y + c.hy * 0.35), [x1, y1] = iso(c.x + c.hx * 1.3, c.y + c.hy * 1.3);
+        bm.ellipse((x0 + x1) / 2, (y0 + y1) / 2, Math.max(10, Math.abs(x1 - x0) * 0.7), Math.max(6, Math.abs(y1 - y0) * 0.7)).fill({ color: 0x8a7a40, alpha: 0.5 * c.s.alpha });
+        if (c.police) { const [px, py] = iso(c.x, c.y, 18); bm.circle(px, py, 16).fill({ color: Math.floor(time / 250) % 2 ? 0x2050d0 : 0xc02020, alpha: 0.7 }); }
+      }
     }
     // piétons
     for (const p of this.peds) {

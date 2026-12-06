@@ -1,6 +1,7 @@
 // Moteur de rendu : application Pixi, caméra (déplacement, zoom, pincement), calques
 // d'ambiance (nuit, lumières, météo). Le rendu lit l'état de la simulation sans la modifier.
 import { Application, Container, Graphics } from 'pixi.js';
+import { calendar, daylight } from '../sim/calendar';
 import type { GameState } from '../sim/types';
 
 export interface View {
@@ -14,6 +15,8 @@ export interface View {
   night(): number; // 0 jour … 1 nuit noire
   viewport?(x: number, y: number, w: number, h: number): void; // zone visible (coordonnées monde)
   outdoor(): number; // part de la scène en extérieur (météo)
+  /** Emprise au sol (coordonnées monde) : l'assombrissement nocturne s'y limite, le ciel reste visible. */
+  footprint?(): number[];
   destroy(): void;
 }
 
@@ -25,6 +28,14 @@ export class Engine {
   private lightLayer = new Container();
   private nightG = new Graphics();
   private weatherG = new Graphics();
+  // ciel (dégradé selon l'heure et la météo), étoiles, vignettage, éclaboussures
+  private skyKey = '';
+  private stars = new Graphics();
+  private starPts: { x: number; y: number; r: number; p: number }[] = [];
+  private vignetteEl: HTMLDivElement | null = null;
+  private splashes: { x: number; y: number; t: number }[] = [];
+  private splashG = new Graphics();
+  private flash = 0;
   private drops: { x: number; y: number; v: number; l: number }[] = [];
   private pointers = new Map<number, { x: number; y: number; sx: number; sy: number; t: number }>();
   private pinch: { d: number; mx: number; my: number } | null = null;
@@ -43,7 +54,7 @@ export class Engine {
   async init(host: HTMLElement) {
     const eco = economyMode();
     await this.app.init({
-      resizeTo: host, background: '#2b2a28', antialias: !eco, autoDensity: true,
+      resizeTo: host, backgroundAlpha: 0, antialias: !eco, autoDensity: true,
       resolution: eco ? 1 : Math.min(window.devicePixelRatio || 1, 2), powerPreference: 'high-performance', preference: 'webgl',
     });
     this.host = host;
@@ -52,7 +63,13 @@ export class Engine {
     this.app.canvas.setAttribute('aria-label', 'Vue de jeu');
     this.nightG.blendMode = 'multiply';
     this.lightLayer.blendMode = 'add';
-    this.app.stage.addChild(this.world, this.nightG, this.lightLayer, this.weatherG);
+    this.world.addChild(this.nightG);
+    // ciel et vignettage en CSS derrière / devant le canevas transparent : aucun coût de remplissage WebGL
+    host.style.background = '#1c2a4c';
+    this.vignetteEl = document.createElement('div');
+    this.vignetteEl.className = 'vignette-overlay';
+    host.appendChild(this.vignetteEl);
+    this.app.stage.addChild(this.stars, this.world, this.lightLayer, this.splashG, this.weatherG);
     this.app.ticker.add((t) => this.frame(t.deltaMS));
     this.bindInput();
     this.ready = true;
@@ -65,7 +82,7 @@ export class Engine {
       this.view.destroy();
     }
     this.view = v;
-    this.world.addChild(v.root);
+    this.world.addChildAt(v.root, 0);
     this.lightLayer.addChild(v.lights);
     if (cam) this.cam = { ...cam };
     else {
@@ -91,13 +108,44 @@ export class Engine {
     if (!this.view) return;
     this.view.viewport?.(this.cam.x - width / 2 / this.cam.z, this.cam.y - height / 2 / this.cam.z, width / this.cam.z, height / this.cam.z);
     this.view.update(Math.min(dt, 100), this.time);
-    // nuit : assombrissement multiplicatif, les lumières passent par-dessus (addition)
+    // nuit : assombrissement multiplicatif limité au sol de la scène (le ciel garde ses couleurs),
+    // les lumières passent par-dessus (addition)
     const n = this.view.night();
     this.nightG.clear();
-    if (n > 0.01) this.nightG.rect(0, 0, width, height).fill({ color: mixNight(n), alpha: 1 });
+    if (n > 0.01) {
+      const fp = this.view.footprint?.();
+      if (fp) this.nightG.poly(fp).fill({ color: mixNight(n), alpha: 1 });
+      else { const b = this.view.bounds(); this.nightG.rect(b.x - 4000, b.y - 4000, b.w + 8000, b.h + 8000).fill({ color: mixNight(n), alpha: 1 }); }
+    }
     this.lightLayer.alpha = Math.min(1, n * 1.4);
     this.lightLayer.visible = n > 0.02;
+    this.drawSky(width, height);
     this.drawWeather(dt, width, height);
+    if (this.vignetteEl) this.vignetteEl.style.opacity = economyMode() ? '0' : '1';
+  }
+
+  /** Ciel en arrière-plan : dégradé jour / aube / nuit, grisé par mauvais temps, étoiles la nuit. */
+  private drawSky(w: number, h: number) {
+    const st = this.getState();
+    if (!st) return;
+    const d = daylight(st.startYear, st.minute);
+    const hour = calendar(st.startYear, st.minute).hour;
+    const grey = ({ clair: 0, nuageux: 0.35, pluie: 0.6, orage: 0.75, neige: 0.5, brouillard: 0.7 } as Record<string, number>)[st.weather.kind] ?? 0;
+    const twilight = d > 0.05 && d < 0.95 ? 1 - Math.abs(d - 0.5) * 2 : 0;
+    const dayTop = 0x5d97cf, dayBot = 0xcfe4ef, nightTop = 0x070c1c, nightBot = 0x1c2a4c;
+    const duskBot = hour < 12 ? 0xf0b37a : 0xe88a5a, duskTop = 0x3a4a7c;
+    let top = mixC(nightTop, dayTop, d), bot = mixC(nightBot, dayBot, d);
+    top = mixC(top, duskTop, twilight * 0.6); bot = mixC(bot, duskBot, twilight * 0.75);
+    top = mixC(top, mixC(0x2a2f38, 0x8f99a4, d), grey); bot = mixC(bot, mixC(0x3a3f48, 0xc4c9cd, d), grey);
+    const key = `${top}|${bot}`;
+    if (key !== this.skyKey && this.host) { this.skyKey = key; this.host.style.background = `linear-gradient(180deg, ${hex(top)} 0%, ${hex(bot)} 75%, ${hex(mixC(bot, 0xffffff, 0.08))} 100%)`; }
+    // étoiles, scintillantes, seulement par nuit claire
+    const sa = Math.max(0, 1 - d * 3) * (1 - grey);
+    this.stars.clear();
+    this.stars.visible = sa > 0.02 && !economyMode();
+    if (!this.stars.visible) return;
+    if (this.starPts.length === 0) for (let i = 0; i < 140; i++) this.starPts.push({ x: Math.random(), y: Math.random() * 0.75, r: Math.random() < 0.1 ? 1.4 : 0.8, p: Math.random() * 6 });
+    for (const s of this.starPts) this.stars.circle(s.x * w, s.y * h, s.r).fill({ color: 0xffffff, alpha: sa * (0.45 + 0.4 * Math.sin(this.time / 900 + s.p)) });
   }
 
   private drawWeather(dt: number, w: number, h: number) {
@@ -123,8 +171,18 @@ export class Engine {
     }
     if (snow) g.fill({ color: 0xffffff, alpha: 0.85 });
     else g.stroke({ width: 1, color: 0xbcd0e6, alpha: 0.55 });
-    if (k === 'orage' && Math.random() < 0.003 * (dt / 16)) g.rect(0, 0, w, h).fill({ color: 0xffffff, alpha: 0.35 });
+    // éclair : flash qui décroît, parfois double
+    if (k === 'orage' && Math.random() < 0.003 * (dt / 16)) this.flash = Math.random() < 0.3 ? 0.9 : 0.55;
+    if (this.flash > 0.01) { g.rect(0, 0, w, h).fill({ color: 0xeef4ff, alpha: this.flash * 0.5 }); this.flash *= Math.pow(0.9, dt / 16); if (Math.random() < 0.02) this.flash = 0.6; }
     if (!snow) g.rect(0, 0, w, h).fill({ color: 0x5a6a7a, alpha: 0.12 * out });
+    // éclaboussures au sol
+    const sg = this.splashG;
+    sg.clear();
+    if (snow || out < 0.5 || economyMode()) return;
+    const rate = (k === 'orage' ? 1.4 : 0.8) * Math.min(2, (w * h) / 900000);
+    for (let i = 0; i < rate * (dt / 16); i++) if (Math.random() < 0.9) this.splashes.push({ x: Math.random() * w, y: h * 0.2 + Math.random() * h * 0.8, t: 0 });
+    this.splashes = this.splashes.filter((p) => (p.t += dt / 1000) < 0.35);
+    for (const p of this.splashes) { const k2 = p.t / 0.35; sg.ellipse(p.x, p.y, 2 + k2 * 7, 1 + k2 * 3).stroke({ width: 1, color: 0xd6e4f2, alpha: (1 - k2) * 0.6 }); }
   }
 
   private adapt() {
@@ -240,10 +298,20 @@ export class Engine {
   }
 
   destroy() {
+    this.vignetteEl?.remove();
     this.view?.destroy();
     this.app.destroy(true, { children: true });
   }
 }
+
+function mixC(a: number, b: number, t: number): number {
+  t = Math.max(0, Math.min(1, t));
+  const r = ((a >> 16) & 255) * (1 - t) + ((b >> 16) & 255) * t;
+  const g = ((a >> 8) & 255) * (1 - t) + ((b >> 8) & 255) * t;
+  const bl = (a & 255) * (1 - t) + (b & 255) * t;
+  return (Math.round(r) << 16) | (Math.round(g) << 8) | Math.round(bl);
+}
+const hex = (c: number) => '#' + c.toString(16).padStart(6, '0');
 
 function mixNight(n: number): number {
   // du blanc (aucun effet) vers un bleu nuit profond

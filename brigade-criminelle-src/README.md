@@ -1,6 +1,6 @@
 # Brigade criminelle Tycoon — Sous haute tension
 
-**JLG Creative — version 0.4.0**
+**JLG Creative — version 0.5.0**
 
 Jeu de gestion d'une brigade de police judiciaire dans une ville française fictive, en 2,5D isométrique.
 Le joueur recrute et organise ses équipes, supervise des enquêtes procédurales fondées sur une vérité
@@ -27,7 +27,7 @@ npx vite-node scripts/career-run.ts <graine>             # carrière complète 1
 ```
 
 Pages de développement (serveur `npm run dev`) : `preview.html` (planche des personnages et véhicules),
-`eras.html` (personnages de 1976 à 2025), `station.html?lshape=1` (pièce en L et meubles tournés),
+`eras.html` (personnages de 1976 à 2025), `portraits.html` (portraits et modelé), `station.html?lshape=1` (pièce en L et meubles tournés),
 `station.html?f=1&m=200` (commissariat seul), `city.html?m=600` (carte seule).
 
 ## Prise en main

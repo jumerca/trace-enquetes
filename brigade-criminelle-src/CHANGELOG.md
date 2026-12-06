@@ -1,5 +1,41 @@
 # Journal des modifications
 
+## 0.5.0 — Grand pas graphique sur tout le jeu (6 décembre 2026)
+
+- **Ciel vivant** derrière les vues : dégradé selon l'heure (aube orangée, jour, crépuscule, nuit),
+  grisé par le mauvais temps, étoiles scintillantes par nuit claire. L'assombrissement nocturne ne
+  touche plus que le sol de la scène ; vignettage léger. Ciel et vignettage passent par le navigateur
+  (CSS), sans coût de rendu WebGL.
+- **Météo** : éclaboussures de pluie au sol, éclairs qui décroissent (parfois doubles).
+- **Ville en maquette** : tranche de terrain sous la carte (strates de sol et de roche, rivière et
+  routes coupées net), ombre portée ; **ombres de nuages** qui dérivent selon la couverture nuageuse ;
+  **train régional** sur la voie ferrée (livrée selon l'époque) ; **bateaux** sur la rivière ; **phares**
+  des voitures la nuit et gyrophares des véhicules de police ; **plaques de quartier** émaillées,
+  lisibles à tous les zooms ; détails de sol masqués en vue d'ensemble (niveau de détail).
+- **Commissariat** : sols texturés (joints de carrelage, lames de parquet décalées, moquette, lino
+  moucheté, joints du béton), **occlusion ambiante** au pied des murs, **ombres des meubles**, **taches de
+  soleil** devant les fenêtres qui tournent avec l'heure, lambris teinté selon la pièce, cimaise,
+  plinthes et corniche, stores vénitiens (selon la décennie) et appuis de fenêtre ; halos doux des
+  plafonniers et réverbères ; **abords** : enseigne lumineuse « POLICE » (« Commissariat » avant 1995,
+  « Hôtel de police » ensuite), **drapeau tricolore qui ondule** (plus fort par vent de pluie ou
+  d'orage), arceaux à vélos, banc, poubelle, voitures de particuliers garées (modèles de l'époque),
+  passage piéton ; terrain en maquette.
+- **Personnages** : modelé (lumière venant de la gauche, ombre propre, contre-jour), reflets dans les
+  cheveux et les yeux, sourcils, joues ; portraits éclairés d'un halo.
+- **Écran titre** : ville de nuit animée sous la pluie (trois plans d'immeubles, fenêtres qui
+  s'allument et s'éteignent, lune, nuages, réverbères, voiture de police aux gyrophares bleu et rouge,
+  reflets sur la chaussée mouillée) ; logo corrigé (le titre en arc était coupé) ; menu sur verre dépoli.
+- **Interface** : jeu de **27 icônes vectorielles** (menu, barre du haut, météo dont la lune la nuit) à
+  la place des émojis ; barre du haut et menu en dégradé, vitesse active lumineuse, pastille de
+  notifications animée ; panneaux en **papier de dossier** (grain, onglet ocre, entrée animée), cartes
+  avec profondeur, tableaux, barres et statistiques en relief ; graphiques à aire dégradée ;
+  notifications bordées selon leur gravité ; barres de défilement assorties.
+- **Tableau d'enquête** en liège dans un cadre en bois, fiches légèrement de travers, punaises en relief.
+- **Entretiens** : scène de face-à-face en salle d'audition (enquêteur et personne entendue, table,
+  dossier, gobelet, enregistreur en garde à vue ; la personne tendue tremble).
+- **Revue de presse** en coupures de journaux (titre du média, double filet, colonne justifiée, ton).
+- **Correctif** : le texte des boutons clairs était invisible sur l'écran titre (couleur héritée).
+
 ## 0.4.0 — Prise en main, époques des personnages, son, partenaires, ville vivante (26 novembre 2026)
 
 - **Tutoriel de prise en main** en 16 étapes (proposé à la création de carrière) : chaque étape

@@ -19,13 +19,20 @@ export function InterviewModal({ c, pid, custody, onClose }: { c: Case; pid: str
   if (!s) return null;
   const per = st.people[pid];
   const close = () => { g.mutate((x) => endInterview(x, s)); onClose(); };
+  const lead = st.staff.find((x) => x.id === c.lead);
   return createPortal(
     <div className="modal-bg" role="dialog" aria-label="Entretien">
-      <div className="modal">
+      <div className="modal interview">
         <div className="panel-head">
           <Portrait a={per.appearance} sexe={per.sexe} size="sm" />
           <h2 style={{ fontSize: 17 }}>{custody ? 'Audition' : 'Entretien'} — {per.prenom} {per.nom}</h2>
           <button className="back" onClick={close}>Terminer</button>
+        </div>
+        <div className="iv-scene" aria-hidden="true">
+          <div className="iv-lamp" />
+          {lead && <div className="iv-who left"><Portrait a={lead.appearance} sexe={lead.sexe} look={lead.role === 'agent' ? 'uniforme' : lead.role === 'officier' ? 'costume' : 'civil'} size="lg" bg="#c9cfd6" /><span>{lead.prenom} {lead.nom}</span></div>}
+          <div className="iv-table"><i className="iv-file" /><i className="iv-cup" />{custody && <i className="iv-rec" />}</div>
+          <div className={`iv-who right ${s.stress > 0.6 ? 'tense' : ''}`}><Portrait a={per.appearance} sexe={per.sexe} size="lg" bg="#c9cfd6" /><span>{per.prenom} {per.nom}</span></div>
         </div>
         <div className="panel-body" ref={box}>
           <div className="muted" style={{ marginBottom: 6 }}>Attitude observée : <b>{demeanor(s.stress, per.nervosity)}</b>. La nervosité n'indique pas la culpabilité.</div>

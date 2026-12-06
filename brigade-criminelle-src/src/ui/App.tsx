@@ -11,6 +11,7 @@ import { onUpdateReady, applyUpdate } from '../update';
 import { GameCtx } from './common';
 import { GameScreen } from './GameScreen';
 import { Logo } from './Logo';
+import { TitleBackdrop } from './TitleBackdrop';
 
 export function App() {
   const [game, setGame] = useState<Game | null>(null);
@@ -28,7 +29,8 @@ export function App() {
       </GameCtx.Provider>
     );
   return (
-    <div className="title-screen">
+    <div className={`title-screen ${mode}`}>
+      <TitleBackdrop />
       <Logo className="logo" />
       {mode === 'title' ? <Title onNew={() => setMode('create')} onLoad={start} /> : <Create onBack={() => setMode('title')} onStart={start} />}
       <p className="small-print">JLG Creative — version {__APP_VERSION__}. Ville, personnages, médias et affaires sont entièrement fictifs. Les procédures judiciaires sont un modèle de jeu simplifié, inspiré du fonctionnement français, et ne reproduisent pas le droit réel.</p>

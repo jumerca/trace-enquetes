@@ -76,7 +76,7 @@ function eraHair(s: CharSpec, e: number): number {
 
 /** Dessine un personnage en vue isométrique (face = vers le spectateur, ou dos).
  * Le canvas fait 48 × 72 unités ; les pieds sont en (24, 66). */
-export function drawCharacter(ctx: CanvasRenderingContext2D, s: CharSpec, pose: Pose, frame: number, back: boolean) {
+export function drawCharacter(ctx: CanvasRenderingContext2D, s: CharSpec, pose: Pose, frame: number, back: boolean, isolated = false) {
   const e = eraBucket(s.era ?? ART_YEAR);
   const civil = s.look === 'civil';
   const c = outfitColors(s);
@@ -334,6 +334,8 @@ export function drawCharacter(ctx: CanvasRenderingContext2D, s: CharSpec, pose: 
   }
   ctx.fill();
   ctx.stroke();
+  // reflet dans les cheveux
+  if (!back && hs !== 2) { ctx.strokeStyle = 'rgba(255,255,255,0.28)'; ctx.lineWidth = 1.2; ctx.beginPath(); ctx.arc(23, 14, 4.6, Math.PI * 1.15, Math.PI * 1.55); ctx.stroke(); ctx.lineWidth = 1.3; ctx.strokeStyle = INK; }
   if (civil && e === 1 && s.sexe === 'M' && s.a.hairStyle % 3 === 0) {
     // nuque longue
     ctx.fillStyle = hair; ctx.beginPath(); ctx.rect(18, 18, 12, 9); ctx.fill(); ctx.stroke();
@@ -348,7 +350,20 @@ export function drawCharacter(ctx: CanvasRenderingContext2D, s: CharSpec, pose: 
     ctx.fillStyle = INK;
     const blink = pose === 'idle' && frame % 4 === 3;
     if (blink) { ctx.fillRect(20.2, 18.5, 2.4, 0.8); ctx.fillRect(25.4, 18.5, 2.4, 0.8); }
-    else { ctx.beginPath(); ctx.arc(21.4, 18.6, 1, 0, Math.PI * 2); ctx.arc(26.6, 18.6, 1, 0, Math.PI * 2); ctx.fill(); }
+    else {
+      ctx.beginPath(); ctx.arc(21.4, 18.6, 1, 0, Math.PI * 2); ctx.arc(26.6, 18.6, 1, 0, Math.PI * 2); ctx.fill();
+      ctx.fillStyle = 'rgba(255,255,255,0.85)';
+      ctx.beginPath(); ctx.arc(21.1, 18.2, 0.35, 0, Math.PI * 2); ctx.arc(26.3, 18.2, 0.35, 0, Math.PI * 2); ctx.fill();
+      ctx.fillStyle = INK;
+    }
+    // sourcils et joues
+    ctx.strokeStyle = shade(hair.startsWith('#') ? hair : '#4a3222', 0.8);
+    ctx.lineWidth = 0.8;
+    ctx.beginPath(); ctx.moveTo(19.8, 16.6); ctx.lineTo(22.6, 16.2); ctx.moveTo(25.4, 16.2); ctx.lineTo(28.2, 16.6); ctx.stroke();
+    ctx.lineWidth = 1.3; ctx.strokeStyle = INK;
+    ctx.fillStyle = 'rgba(214,104,96,0.22)';
+    ctx.beginPath(); ctx.arc(19.6, 21, 1.6, 0, Math.PI * 2); ctx.arc(28.4, 21, 1.6, 0, Math.PI * 2); ctx.fill();
+    ctx.fillStyle = INK;
     ctx.strokeStyle = shade(skin, 0.6);
     ctx.beginPath();
     ctx.moveTo(24, 19.5);
@@ -413,6 +428,19 @@ export function drawCharacter(ctx: CanvasRenderingContext2D, s: CharSpec, pose: 
     ctx.stroke();
     if (!back) { ctx.fillStyle = '#d8b24a'; ctx.fillRect(22.6, 9, 2.8, 2.2); ctx.fillStyle = '#111'; ctx.fillRect(18, 12.6, 12, 1.6); }
   }
+  if (isolated) {
+    // modelé : lumière venant de la gauche, ombre propre à droite, léger contre-jour en bas
+    ctx.globalCompositeOperation = 'source-atop';
+    const gr = ctx.createLinearGradient(14, 0, 36, 0);
+    gr.addColorStop(0, 'rgba(255,244,224,0.16)'); gr.addColorStop(0.45, 'rgba(0,0,0,0)'); gr.addColorStop(1, 'rgba(18,22,44,0.3)');
+    ctx.fillStyle = gr;
+    ctx.fillRect(-10, -10, 70, 72);
+    const gv = ctx.createLinearGradient(0, 40, 0, 70);
+    gv.addColorStop(0, 'rgba(0,0,0,0)'); gv.addColorStop(1, 'rgba(18,22,44,0.18)');
+    ctx.fillStyle = gv;
+    ctx.fillRect(-10, 40, 70, 32);
+    ctx.globalCompositeOperation = 'source-over';
+  }
   ctx.restore();
 }
 
@@ -427,10 +455,26 @@ export function drawPortrait(ctx: CanvasRenderingContext2D, s: CharSpec, size: n
   ctx.beginPath();
   ctx.rect(0, 0, size, size);
   ctx.clip();
+  // éclairage d'atelier : halo derrière le buste
+  const halo = ctx.createRadialGradient(size * 0.45, size * 0.35, size * 0.05, size * 0.5, size * 0.45, size * 0.7);
+  halo.addColorStop(0, 'rgba(255,250,235,0.55)'); halo.addColorStop(1, 'rgba(255,250,235,0)');
+  ctx.fillStyle = halo;
+  ctx.fillRect(0, 0, size, size);
   const k = size / 34;
-  ctx.translate(size / 2 - 24 * k, size * 0.4 - 18 * k);
-  ctx.scale(k, k);
-  drawCharacter(ctx, s, 'idle', 0, false);
+  if (typeof document !== 'undefined') {
+    // personnage dessiné à part pour que son modelé n'assombrisse pas le fond
+    const sc = 3;
+    const cv = document.createElement('canvas');
+    cv.width = Math.ceil(48 * k * sc); cv.height = Math.ceil(72 * k * sc);
+    const c2 = cv.getContext('2d')!;
+    c2.scale(k * sc, k * sc);
+    drawCharacter(c2, s, 'idle', 0, false, true);
+    ctx.drawImage(cv, size / 2 - 24 * k, size * 0.4 - 18 * k, 48 * k, 72 * k);
+  } else {
+    ctx.translate(size / 2 - 24 * k, size * 0.4 - 18 * k);
+    ctx.scale(k, k);
+    drawCharacter(ctx, s, 'idle', 0, false);
+  }
   ctx.restore();
   ctx.strokeStyle = INK;
   ctx.lineWidth = 2;

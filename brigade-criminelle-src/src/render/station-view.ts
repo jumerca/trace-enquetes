@@ -41,6 +41,9 @@ interface Agent {
 
 const FLOOR_COL: Record<string, number> = { parquet: 0xb58a5c, carrelage: 0xd6d0c2, lino: 0xb9b8ad, beton: 0x9a9890, moquette: 0x8a8f9a };
 const WALL_IN = 0xe6dcc4, WALL_OUT = 0xcdb894, WALL_H = 74, LOW_H = 10;
+const LOT_SKIRT = 60;
+/** Teinte du lambris selon la pièce (bas des murs). */
+const WAINSCOT: Partial<Record<RoomType, number>> = { commandant: 0x7a5236, accueil: 0x5a6f8f, briefing: 0x6a5a48, bureaux: 0x8a7458, cafeteria: 0x8f5a3a, cantine: 0x8f5a3a, repos: 0x6f7f5a, labo: 0xc8d2d6, infirmerie: 0xc8d8d6, archives: 0x6a5a48, interrogatoire: 0x6a6f74, cellules: 0x5f6468, garage: 0x6a6a64, tir: 0x5a5f58, sport: 0x4a6a8a, presse: 0x2f4a78 };
 
 export function lookOf(s: Staff): Look {
   return s.role === 'agent' ? 'uniforme' : s.role === 'technicien' ? 'blouse' : s.role === 'commandant' || s.role === 'officier' ? 'costume' : 'civil';
@@ -51,6 +54,7 @@ export class StationView implements View {
   lights = new Container();
   private ground = new Graphics();
   private floorG = new Graphics();
+  private flag: { g: Graphics; x: number; y: number } | null = null;
   private objects = new Container();
   private overlay = new Graphics();
   private labels = new Container();
@@ -80,7 +84,7 @@ export class StationView implements View {
     SH = this.get().station.h;
     const [l] = iso(-2, SH + 4), [r] = iso(SW + 4, -2);
     const [, t] = iso(-2, -2, WALL_H), [, b] = iso(SW + 4, SH + 4);
-    return { x: l, y: t, w: r - l, h: b - t };
+    return { x: l, y: t, w: r - l, h: b - t + LOT_SKIRT };
   }
 
   night() {
@@ -89,6 +93,10 @@ export class StationView implements View {
     return (1 - d) * 0.55;
   }
   outdoor() { return 0.35; }
+  footprint() {
+    const D = LOT_SKIRT;
+    return [...iso(-4, -4), ...iso(SW + 5, -4), ...iso(SW + 5, -4, -D), ...iso(SW + 5, SH + 5, -D), ...iso(-4, SH + 5, -D), ...iso(-4, SH + 5)];
+  }
 
   setFloor(f: number) {
     this.floor = f;
@@ -117,9 +125,17 @@ export class StationView implements View {
         poly(g, [iso(x, y), iso(x + 1, y), iso(x + 1, y + 1), iso(x, y + 1)], col, 1, false);
         if (col === 0x4f5256 && y === SH + 2 && x % 2 === 0) { const [a, b] = iso(x + 0.2, y + 0.5), [c, d] = iso(x + 0.8, y + 0.5); g.moveTo(a, b).lineTo(c, d).stroke({ width: 2, color: 0xe8e4d0, alpha: 0.8 }); }
       }
+    // bordures de trottoir, passage piéton devant l'entrée
+    for (let x = -4; x < SW + 5; x++) {
+      for (const yy of [SH + 1, SH + 4]) { const [a, b] = iso(x, yy), [c, d] = iso(x + 1, yy); g.moveTo(a, b).lineTo(c, d).stroke({ width: 2, color: 0xd9d3c4 }); }
+    }
+    for (let k = 0; k < 6; k++) poly(g, [iso(-3 + k * 0.33, SH + 1.1), iso(-3 + k * 0.33 + 0.18, SH + 1.1), iso(-3 + k * 0.33 + 0.18, SH + 1.9), iso(-3 + k * 0.33, SH + 1.9)], 0xeeeae0, 0.9, false);
+    // tranche de terrain (maquette)
+    this.lotSkirt(g, grass);
     // arbres d'alignement
     for (let x = 1; x < SW + 3; x += 4) this.tree(x, SH + 4.4, season);
     for (let y = 1; y < SH; y += 4) this.tree(-0.6, y + 0.5, season, true);
+    if (this.floor === 0) this.exterior(st, year);
     // dalle du bâtiment à cet étage
     const f = this.floor;
     const fg = this.floorG;
@@ -140,9 +156,57 @@ export class StationView implements View {
         if (tex === 'beton') col = shadeN(col, 0.96 + ((x * 7 + y * 3) % 5) * 0.01);
         if (r.built > st.minute) col = 0xa89a7a;
         poly(fg, [iso(x, y), iso(x + 1, y), iso(x + 1, y + 1), iso(x, y + 1)], col, 1, false);
-        if (tex === 'parquet') for (let k = 1; k < 4; k++) { const [a, b] = iso(x + k / 4, y), [c, d] = iso(x + k / 4, y + 1); fg.moveTo(a, b).lineTo(c, d).stroke({ width: 0.6, color: 0x7a5a3a, alpha: 0.5 }); }
+        if (tex === 'parquet') {
+          for (let k = 1; k < 4; k++) { const [a, b] = iso(x + k / 4, y), [c, d] = iso(x + k / 4, y + 1); fg.moveTo(a, b).lineTo(c, d).stroke({ width: 0.6, color: 0x7a5a3a, alpha: 0.5 }); }
+          // joints décalés des lames et veinage
+          for (let k = 0; k < 4; k++) { const v = ((x * 3 + k * 7 + y) % 4) / 4 + 0.12; const [a, b] = iso(x + k / 4, y + v), [c, d] = iso(x + (k + 1) / 4, y + v); fg.moveTo(a, b).lineTo(c, d).stroke({ width: 0.5, color: 0x6a4a2a, alpha: 0.45 }); }
+          if ((x * 7 + y * 13) % 5 === 0) { const [a, b] = iso(x + 0.35, y + 0.2), [c, d] = iso(x + 0.4, y + 0.8); fg.moveTo(a, b).lineTo(c, d).stroke({ width: 0.8, color: 0xd8b088, alpha: 0.35 }); }
+        } else if (tex === 'carrelage') {
+          // joints de carrelage
+          for (const k of [0.5]) { const [a, b] = iso(x + k, y), [c, d] = iso(x + k, y + 1); fg.moveTo(a, b).lineTo(c, d); const [e, f2] = iso(x, y + k), [h2, i2] = iso(x + 1, y + k); fg.moveTo(e, f2).lineTo(h2, i2); }
+          fg.stroke({ width: 0.6, color: 0xffffff, alpha: 0.35 });
+        } else if (tex === 'moquette') {
+          if ((x + y) % 2 === 0) { const [a, b] = iso(x + 0.5, y + 0.5); fg.circle(a, b, 1.4).fill({ color: 0xffffff, alpha: 0.12 }); }
+        } else if (tex === 'lino') {
+          for (let k = 0; k < 3; k++) { const [a, b] = iso(x + ((x * 5 + k * 3) % 7) / 7, y + ((y * 3 + k * 5) % 7) / 7); fg.circle(a, b, 0.8).fill({ color: 0x5a5a50, alpha: 0.3 }); }
+        } else if (tex === 'beton' && (x % 3 === 0 || y % 3 === 0)) {
+          const [a, b] = iso(x, y), [c, d] = iso(x % 3 === 0 ? x : x + 1, x % 3 === 0 ? y + 1 : y);
+          fg.moveTo(a, b).lineTo(c, d).stroke({ width: 0.7, color: 0x6a6860, alpha: 0.35 });
+        }
         if (r.type === 'garage' && (x + y) % 3 === 0) { const [a, b] = iso(x + 0.5, y + 0.5); fg.ellipse(a, b, 6, 2.5).fill({ color: 0x4a4844, alpha: 0.35 }); }
       }
+    // occlusion ambiante : pénombre douce au pied des murs et cloisons
+    const other = (x: number, y: number, r: Room) => roomAt(st.station, f, x, y) !== r;
+    for (let y = 0; y < SH; y++)
+      for (let x = 0; x < SW; x++) {
+        const r = roomAt(st.station, f, x, y);
+        if (!r || r.built > st.minute) continue;
+        const edges: [boolean, (t: number) => [number, number][], number][] = [
+          [other(x, y - 1, r), (t) => [iso(x, y), iso(x + 1, y), iso(x + 1, y + t), iso(x, y + t)], 1],
+          [other(x - 1, y, r), (t) => [iso(x, y), iso(x + t, y), iso(x + t, y + 1), iso(x, y + 1)], 1],
+          [other(x, y + 1, r), (t) => [iso(x, y + 1 - t), iso(x + 1, y + 1 - t), iso(x + 1, y + 1), iso(x, y + 1)], 0.5],
+          [other(x + 1, y, r), (t) => [iso(x + 1 - t, y), iso(x + 1, y), iso(x + 1, y + 1), iso(x + 1 - t, y + 1)], 0.5],
+        ];
+        for (const [on, quad, k] of edges) if (on) for (const t of [0.1, 0.28]) poly(fg, quad(t), 0x1d1a17, 0.09 * k, false);
+      }
+    // ombres douces du mobilier au sol
+    for (const r of rooms) {
+      if (r.built > st.minute) continue;
+      for (const fu of r.furniture) {
+        if (['horloge', 'affichage', 'carte', 'extincteur', 'drapeau', 'place'].includes(fu.kind)) continue;
+        const [a, b] = iso(fu.x + 0.55, fu.y + 0.6);
+        fg.ellipse(a, b, 18, 8).fill({ color: 0x1d1a17, alpha: 0.16 });
+      }
+    }
+    // taches de soleil devant les fenêtres des murs du fond, selon l'heure
+    const day = daylight(st.startYear, st.minute);
+    const sunny = st.weather.kind === 'clair' ? 1 : st.weather.kind === 'nuageux' ? 0.4 : 0.15;
+    if (day > 0.2) {
+      const hour = calendar(st.startYear, st.minute).hour;
+      const lean = (hour - 13) / 6; // le soleil tourne : la tache s'incline
+      for (let x = 1; x < SW; x += 2) { const r = roomAt(st.station, f, x, 0); if (r && !['garage', 'preuves', 'escalier'].includes(r.type) && r.built <= st.minute) poly(fg, [iso(x + 0.24, 0.05), iso(x + 0.76, 0.05), iso(x + 0.76 + lean * 0.5, 1.4), iso(x + 0.24 + lean * 0.5, 1.4)], 0xfff2c8, 0.22 * day * sunny, false); }
+      for (let y = 1; y < SH; y += 2) { const r = roomAt(st.station, f, 0, y); if (r && !['garage', 'preuves', 'escalier'].includes(r.type) && r.built <= st.minute) poly(fg, [iso(0.05, y + 0.24), iso(0.05, y + 0.76), iso(1.4, y + 0.76 - lean * 0.5), iso(1.4, y + 0.24 - lean * 0.5)], 0xfff2c8, 0.18 * day * sunny, false); }
+    }
     // murs : arrière en pleine hauteur, avant et cloisons intérieures en coupe basse
     const doorAt = (ax: number, ay: number, bx: number, by: number) => {
       const ra = roomAt(st.station, f, ax, ay), rb = roomAt(st.station, f, bx, by);
@@ -204,8 +268,10 @@ export class StationView implements View {
         for (let xx = r.x + 1; xx < r.x + r.w; xx += 3) {
           const [lx, ly] = iso(xx + 0.5, yy + 0.5);
           const l = new Graphics();
-          l.ellipse(lx, ly, 46, 23).fill({ color: r.type === 'garage' ? 0x6a6a50 : 0x8a6a3a, alpha: 0.55 });
-          l.ellipse(lx, ly, 22, 11).fill({ color: 0xa08048, alpha: 0.5 });
+          // halo doux (dégradé par anneaux concentriques)
+          const lc = r.type === 'garage' ? 0x5a5a44 : 0x7a5a30;
+          for (let k = 5; k >= 1; k--) l.ellipse(lx, ly, 11 * k, 5.5 * k).fill({ color: lc, alpha: 0.16 });
+          l.ellipse(lx, ly, 8, 4).fill({ color: 0xc8a060, alpha: 0.35 });
           this.lights.addChild(l);
         }
       if (this.showLabels && r.type !== 'couloir') {
@@ -226,7 +292,7 @@ export class StationView implements View {
       lamp.zIndex = (x + SH + 0.6) * 10;
       this.objects.addChild(lamp);
       const l = new Graphics();
-      l.ellipse(a, b, 60, 28).fill({ color: 0x8a7038, alpha: 0.7 });
+      for (let k = 5; k >= 1; k--) l.ellipse(a, b, 13 * k, 6 * k).fill({ color: 0x7a6030, alpha: 0.2 });
       l.circle(a, b - 62, 10).fill({ color: 0xffe0a0, alpha: 0.9 });
       this.lights.addChild(l);
     }
@@ -284,6 +350,8 @@ export class StationView implements View {
       } else {
         poly(g, [iso(x, y), iso(x + 1, y), iso(x + 1, y, h), iso(x, y, h)], shadeN(col, 0.92));
         poly(g, [iso(x, y, h), iso(x + 1, y, h), iso(x + 1, y - th, h), iso(x, y - th, h)], shadeN(col, 1.1));
+        if (h === WALL_H) this.wallDress(g, (u, z) => iso(x + u, y, z), room, 0.92);
+        else this.lowCap(g, (u, z) => iso(x + u, y, z));
         if (exterior && h === WALL_H) {
           if (x % 2 === 1 && !['garage', 'preuves', 'escalier'].includes(room.type)) this.windowOn(g, 'x', x, y, d, st);
           // soubassement
@@ -304,6 +372,8 @@ export class StationView implements View {
       } else {
         poly(g, [iso(x, y), iso(x, y + 1), iso(x, y + 1, h), iso(x, y, h)], shadeN(col, 0.82));
         poly(g, [iso(x, y, h), iso(x, y + 1, h), iso(x - th, y + 1, h), iso(x - th, y, h)], shadeN(col, 1.1));
+        if (h === WALL_H) this.wallDress(g, (u, z) => iso(x, y + u, z), room, 0.82);
+        else this.lowCap(g, (u, z) => iso(x, y + u, z));
         if (exterior && h === WALL_H) {
           if (y % 2 === 1 && !['garage', 'preuves', 'escalier'].includes(room.type)) this.windowOn(g, 'y', x, y, d, st);
           poly(g, [iso(x, y), iso(x, y + 1), iso(x, y + 1, 8), iso(x, y, 8)], shadeN(col, 0.68), 1, false);
@@ -314,6 +384,95 @@ export class StationView implements View {
     this.objects.addChild(g);
   }
 
+  /** Habillage d'un mur plein : lambris teinté selon la pièce, cimaise, plinthe, corniche. */
+  private wallDress(g: Graphics, P: (u: number, z: number) => [number, number], room: Room, f: number) {
+    const w = WAINSCOT[room.type] ?? 0xb8a888;
+    poly(g, [P(0, 0), P(1, 0), P(1, 22), P(0, 22)], shadeN(w, f), 0.9, false);
+    for (let u = 0.125; u < 1; u += 0.25) { const [a, b] = P(u, 3), [c, d] = P(u, 20); g.moveTo(a, b).lineTo(c, d); }
+    g.stroke({ width: 0.7, color: shadeN(w, f * 0.75), alpha: 0.7 });
+    const [c1, d1] = P(0, 22), [c2, d2] = P(1, 22);
+    g.moveTo(c1, d1).lineTo(c2, d2).stroke({ width: 1.6, color: shadeN(w, f * 1.2) });
+    poly(g, [P(0, 0), P(1, 0), P(1, 3.5), P(0, 3.5)], shadeN(0x3a3028, f), 1, false);
+    poly(g, [P(0, WALL_H - 4), P(1, WALL_H - 4), P(1, WALL_H), P(0, WALL_H)], shadeN(0xf4eee0, f), 1, false);
+  }
+  private lowCap(g: Graphics, P: (u: number, z: number) => [number, number]) {
+    const [a, b] = P(0, LOW_H), [c, d] = P(1, LOW_H);
+    g.moveTo(a, b).lineTo(c, d).stroke({ width: 1.2, color: 0xffffff, alpha: 0.55 });
+  }
+
+  /** Tranche de terrain du terrain du commissariat (strates, effet maquette). */
+  private lotSkirt(g: Graphics, grass: number) {
+    const D = LOT_SKIRT;
+    const strata = [[0, 6, 0x6b5136], [6, 26, 0x8a6a46], [26, 44, 0x9c7c55], [44, D, 0x7a6e5e]] as const;
+    const face = (ax: number, ay: number, bx: number, by: number, top: number, f: number) => {
+      const [x1, y1] = iso(ax, ay), [x2, y2] = iso(bx, by);
+      for (const [z0, z1, c] of strata) g.poly([x1, y1 + z0, x2, y2 + z0, x2, y2 + z1, x1, y1 + z1]).fill(shadeN(c, f));
+      g.poly([x1, y1, x2, y2, x2, y2 + 4, x1, y1 + 4]).fill(shadeN(top, f));
+    };
+    for (let x = -4; x < SW + 5; x++) face(x, SH + 5, x + 1, SH + 5, x >= -3 && x <= -2 ? 0x55585c : 0xb9b2a2, 0.92);
+    for (let y = -4; y < SH + 5; y++) face(SW + 5, y, SW + 5, y + 1, y >= SH + 1 && y <= SH + 3 ? 0x4f5256 : y === SH || y >= SH + 4 ? 0xb9b2a2 : grass, 0.74);
+    const [ax, ay] = iso(-4, SH + 5), [bx, by] = iso(SW + 5, SH + 5), [cx, cy] = iso(SW + 5, -4);
+    g.moveTo(ax, ay + D).lineTo(bx, by + D).lineTo(cx, cy + D).stroke({ width: 2, color: 0x2a2520, alpha: 0.8 });
+  }
+
+  /** Abords du commissariat : enseigne lumineuse « POLICE », mât et drapeau, arceaux à vélos,
+   * banc, poubelle, voitures garées le long du trottoir. */
+  private exterior(_st: GameState, year: number) {
+    const e = new Graphics();
+    // enseigne totem près de l'entrée (côté rue latérale)
+    const TX = Math.min(SW - 6, 12.5), FY = SH + 0.55;
+    const [tx, ty] = iso(TX, FY);
+    e.rect(tx - 2, ty - 46, 4, 46).fill(0x3a3f46);
+    e.roundRect(tx - 22, ty - 66, 44, 24, 3).fill(0x1f3f8a).stroke({ width: 1.5, color: 0xffffff });
+    e.rect(tx - 20, ty - 46, 40, 3).fill(0xffffff); e.rect(tx - 20, ty - 46, 13.3, 3).fill(0x1f4fa8); e.rect(tx + 6.7, ty - 46, 13.3, 3).fill(0xd8323a);
+    e.zIndex = (TX + FY) * 10 + 3;
+    this.objects.addChild(e);
+    const label = new Text({ text: 'POLICE', style: { fontSize: 10, fill: 0xffffff, fontWeight: '800', letterSpacing: 1 }, resolution: 4 });
+    label.anchor.set(0.5); label.position.set(tx, ty - 58); label.zIndex = e.zIndex + 0.1;
+    this.objects.addChild(label);
+    const sub = new Text({ text: year < 1995 ? 'COMMISSARIAT' : 'HÔTEL DE POLICE', style: { fontSize: 4.3, fill: 0xdfe7f5, fontWeight: '700' }, resolution: 6 });
+    sub.anchor.set(0.5); sub.position.set(tx, ty - 50); sub.zIndex = e.zIndex + 0.1;
+    this.objects.addChild(sub);
+    const glow = new Graphics();
+    glow.ellipse(tx, ty - 54, 34, 18).fill({ color: 0x3060c0, alpha: 0.55 });
+    glow.ellipse(tx, ty, 26, 12).fill({ color: 0x2a4a90, alpha: 0.35 });
+    this.lights.addChild(glow);
+    // mât et drapeau (animé)
+    const [fx, fy] = iso(TX + 3, FY);
+    const pole = new Graphics();
+    pole.ellipse(fx, fy, 5, 2.5).fill({ color: 0, alpha: 0.25 });
+    pole.rect(fx - 1, fy - 92, 2, 92).fill(0xd8dce0).stroke({ width: 0.5, color: 0x5a5f66 });
+    pole.circle(fx, fy - 93, 2).fill(0xd8b24a);
+    pole.zIndex = (TX + 3 + FY) * 10 + 2;
+    this.objects.addChild(pole);
+    const fg2 = new Graphics();
+    fg2.zIndex = pole.zIndex + 0.1;
+    this.objects.addChild(fg2);
+    this.flag = { g: fg2, x: fx, y: fy - 90 };
+    // arceaux à vélos, banc, poubelle
+    const m = new Graphics();
+    for (let k = 0; k < 3; k++) { const [a, b] = iso(TX - 3 + k * 0.35, FY); m.moveTo(a - 4, b).bezierCurveTo(a - 4, b - 9, a + 4, b - 9, a + 4, b).stroke({ width: 1.6, color: 0x5a5f66 }); }
+    const [ba, bb] = iso(TX + 1.6, FY + 0.05);
+    m.rect(ba - 9, bb - 7, 18, 3).fill(0x8a5a3a).stroke({ width: 0.6, color: 0x1d1a17 });
+    m.rect(ba - 8, bb - 4, 1.5, 4).fill(0x3a3f46); m.rect(ba + 6.5, bb - 4, 1.5, 4).fill(0x3a3f46);
+    const [pa, pb] = iso(TX - 1.2, FY);
+    m.roundRect(pa - 3.5, pb - 11, 7, 11, 1.5).fill(year < 2000 ? 0x4a6a3a : 0x3a4a5a).stroke({ width: 0.6, color: 0x1d1a17 });
+    m.zIndex = (TX + FY) * 10 + 2;
+    this.objects.addChild(m);
+    // voitures de particuliers garées le long du trottoir (modèles de l'époque)
+    const cols = ['#8a2e2e', '#d9c27a', '#3d4a5c', '#ebe7dc', '#2f5d50', '#6a6f78'];
+    for (let x = 1; x < SW + 3; x += 3) {
+      if ((x * 7 + SW) % 5 === 0 || (x >= 2 && x <= 6)) continue; // sortie du garage dégagée
+      const s2 = new Sprite(vehTexture({ body: cols[(x * 3) % cols.length], kind: 'civil', police: false, era: year - ((x * 5) % 14) }, 'px'));
+      s2.anchor.set(0.5, 60 / 96);
+      s2.scale.set(1.15);
+      const [vx, vy] = iso(x + 0.5, SH + 1.35);
+      s2.position.set(vx, vy);
+      s2.zIndex = (x + 0.5 + SH + 1.35) * 10;
+      this.objects.addChild(s2);
+    }
+  }
+
   private windowOn(g: Graphics, axis: 'x' | 'y', x: number, y: number, day: number, st: GameState) {
     const sky = st.weather.kind === 'clair' ? 0x9ec4de : 0xaab4bc;
     const glass = mix(0x1e2a40, sky, day);
@@ -322,6 +481,12 @@ export class StationView implements View {
     poly(g, [P(0.24, 29), P(0.76, 29), P(0.76, 57), P(0.24, 57)], glass, 1, false);
     const [a1, b1] = P(0.5, 29), [a2, b2] = P(0.5, 57);
     g.moveTo(a1, b1).lineTo(a2, b2).stroke({ width: 1.2, color: 0xf0ece0 });
+    // store vénitien à demi baissé et appui de fenêtre
+    const year = calendar(st.startYear, st.minute).year;
+    const slat = year < 1990 ? 0xd8c8a0 : year < 2010 ? 0xe6e6e0 : 0xc8ccd0;
+    for (let z = 57; z > 47; z -= 2.2) { const [p1, q1] = P(0.24, z), [p2, q2] = P(0.76, z); g.moveTo(p1, q1).lineTo(p2, q2); }
+    g.stroke({ width: 1.1, color: slat, alpha: 0.9 });
+    poly(g, [P(0.14, 24), P(0.86, 24), P(0.86, 26.5), P(0.14, 26.5)], 0xd6d0c2, 1, true, 0.6);
     // reflet
     const [r1, s1] = P(0.3, 52), [r2, s2] = P(0.42, 38);
     g.moveTo(r1, s1).lineTo(r2, s2).stroke({ width: 1.5, color: 0xffffff, alpha: 0.35 * day });
@@ -506,6 +671,19 @@ export class StationView implements View {
     const sig = `${this.floor}|${SW}x${SH}|${st.station.rooms.map((r) => `${r.id}${r.x}${r.y}${r.w}${r.h}${r.built > st.minute}${r.furniture.length}`).join()}|${calendar(st.startYear, st.minute).season}|${st.vehicles.length}|${Math.round(daylight(st.startYear, st.minute) * 4)}|${this.showLabels}`;
     if (sig !== this.sig) { this.sig = sig; this.rebuild(st); }
     if (time - this.lastThink > 400) { this.lastThink = time; this.think(st); }
+    if (this.flag && !this.flag.g.destroyed) {
+      // drapeau tricolore qui ondule au vent (plus fort par mauvais temps)
+      const fg = this.flag.g, { x, y } = this.flag;
+      const wind = st.weather.kind === 'orage' ? 2 : st.weather.kind === 'pluie' ? 1.4 : 1;
+      fg.clear();
+      const W = 30, H = 18;
+      for (let k = 0; k < 3; k++) {
+        const pts: number[] = [];
+        for (let i = 0; i <= 4; i++) { const u = (k * W / 3) + (i / 4) * (W / 3); pts.push(x + u, y + Math.sin(time / 260 * wind - u / 7) * (u / W) * 3 * wind); }
+        for (let i = 4; i >= 0; i--) { const u = (k * W / 3) + (i / 4) * (W / 3); pts.push(x + u, y + H + Math.sin(time / 260 * wind - u / 7) * (u / W) * 3 * wind); }
+        fg.poly(pts).fill([0x1f4fa8, 0xf4f2ee, 0xd8323a][k]);
+      }
+    }
     const dt = dtMs / 1000;
     const speed = 2.4 * Math.min(3, Math.max(1, Math.sqrt(this.speed || 1)));
     for (const [id, a] of this.agents) {

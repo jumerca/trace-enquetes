@@ -21,7 +21,7 @@ e.getState = () => st;
 await e.init(document.getElementById('h')!);
 const v = new StationView(() => st, { onStaff: (id) => console.log('staff', id), onRoom: (id) => console.log('room', id) });
 v.setFloor(Number(q.get('f') ?? 0));
-e.setView(v);
+e.setView(v); (window as any).eng = e; (window as any).sv = v; (window as any).st = st;
 if (q.get('z')) e.zoomBy(Number(q.get('z')));
 setInterval(() => step(st, 10), 1000);
 (window as any).st = st;

@@ -93,12 +93,21 @@ export function Spark({ data, color = 'var(--navy)', h = 60, label }: { data: nu
   if (data.length < 2) return <div className="muted">Pas encore assez de données.</div>;
   const max = Math.max(1, ...data), min = Math.min(0, ...data);
   const w = 300;
-  const pts = data.map((v, i) => `${(i / (data.length - 1)) * w},${h - ((v - min) / (max - min || 1)) * (h - 6) - 3}`).join(' ');
+  const xy = data.map((v, i) => [(i / (data.length - 1)) * w, h - ((v - min) / (max - min || 1)) * (h - 10) - 5] as const);
+  const pts = xy.map(([x, y]) => `${x},${y}`).join(' ');
+  const gid = `sp${Math.abs(hashStr(label ?? color))}`;
+  const [lx, ly] = xy[xy.length - 1];
   return (
     <svg viewBox={`0 0 ${w} ${h}`} style={{ width: '100%', height: h, background: 'var(--card)', border: '1px solid var(--line)', borderRadius: 6 }} role="img" aria-label={label}>
-      <polyline points={pts} fill="none" stroke={color} strokeWidth="2" />
+      <defs><linearGradient id={gid} x1="0" x2="0" y1="0" y2="1"><stop offset="0" stopColor={color} stopOpacity=".28" /><stop offset="1" stopColor={color} stopOpacity="0" /></linearGradient></defs>
+      {[0.25, 0.5, 0.75].map((k) => <line key={k} x1="0" x2={w} y1={h * k} y2={h * k} stroke="#000" strokeOpacity=".05" />)}
+      <polygon points={`0,${h} ${pts} ${w},${h}`} fill={`url(#${gid})`} />
+      <polyline points={pts} fill="none" stroke={color} strokeWidth="2" strokeLinejoin="round" />
+      <circle cx={lx} cy={ly} r="3.2" fill={color} stroke="#fff" strokeWidth="1.5" />
       <text x="4" y="12" fontSize="10" fill="#6b6255">{Math.round(max)}</text>
       <text x="4" y={h - 3} fontSize="10" fill="#6b6255">{Math.round(min)}</text>
     </svg>
   );
 }
+
+function hashStr(t: string) { let h = 0; for (let i = 0; i < t.length; i++) h = (h * 31 + t.charCodeAt(i)) | 0; return h; }

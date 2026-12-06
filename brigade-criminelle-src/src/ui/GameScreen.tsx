@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { SPEEDS } from '../game';
-import { calendar, dateLabel } from '../sim/calendar';
+import { calendar, dateLabel, daylight } from '../sim/calendar';
 import { remaining, totalEnvelope, totalSpent } from '../sim/finance';
 import { isOnDuty } from '../sim/staff';
 import { eur, useGame } from './common';
@@ -8,6 +8,7 @@ import { setArtYear } from '../render/art';
 import { setContext, sfx } from '../audio/audio';
 import { Tutorial } from './Tutorial';
 import { Logo } from './Logo';
+import { Icon } from './Icons';
 import { Panels } from './Panels';
 
 const NAV: [string, string, string][] = [
@@ -36,7 +37,6 @@ const NAV: [string, string, string][] = [
 ];
 
 const MAIN = ['station', 'city', 'cases', 'staffList'];
-const WEATHER: Record<string, string> = { clair: '☀️', nuageux: '⛅', pluie: '🌧️', orage: '⛈️', neige: '❄️', brouillard: '🌫️' };
 
 function showFps() {
   try { return localStorage.getItem('bct-fps') === '1'; } catch { return false; }
@@ -99,11 +99,11 @@ export function GameScreen({ onQuit }: { onQuit: () => void }) {
           <Logo className="brand" compact />
           <div className="date" title={dateLabel(st.startYear, st.minute)}>
             <b>{String(cal.hour).padStart(2, '0')}:{String(cal.min).padStart(2, '0')} · {['dim.', 'lun.', 'mar.', 'mer.', 'jeu.', 'ven.', 'sam.'][cal.weekday]} {cal.day}/{String(cal.month + 1).padStart(2, '0')}/{cal.year}</b>
-            <span>{WEATHER[st.weather.kind]} {st.weather.temp} °C · {st.city.name}</span>
+            <span className="wx"><Icon name={st.weather.kind === 'clair' && daylight(st.startYear, st.minute) < 0.2 ? 'lune' : st.weather.kind} size={14} /> {st.weather.temp} °C · {st.city.name}</span>
           </div>
         </div>
         <div className="grp speeds" data-tuto="speeds" role="group" aria-label="Vitesse">
-          {SPEEDS.map((s) => <button key={s} className={`sp ${g.speed === s ? 'on' : ''}`} onClick={() => g.setSpeed(s)} title={s ? `Vitesse ×${s}` : 'Pause'}>{s ? `×${s}` : '❚❚'}</button>)}
+          {SPEEDS.map((s) => <button key={s} className={`sp ${g.speed === s ? 'on' : ''}`} onClick={() => g.setSpeed(s)} title={s ? `Vitesse ×${s}` : 'Pause'} aria-label={s ? `×${s}` : 'Pause'}>{s ? `×${s}` : <Icon name="pause" size={14} />}</button>)}
         </div>
         <div className="grp skips">
           <button className="sp" onClick={() => g.advanceHour()} title="Avancer d'une heure">+1h</button>
@@ -120,20 +120,20 @@ export function GameScreen({ onQuit }: { onQuit: () => void }) {
           {active.length > 0 && <div className="kpi warn opt" title={active.map((e) => `${e.title} : ${e.text}`).join('\n')} onClick={() => nav('media')}><b>⚡{active.length}</b><span>Événements</span></div>}
         </div>
         <div className="hud-icons">
-          <button className="icon-btn" onClick={() => g.open({ id: 'search' })} title="Recherche globale" aria-label="Recherche globale">🔍</button>
-          <button className="icon-btn" onClick={() => { setShowNotes(!showNotes); }} title="Notifications" aria-label="Notifications">🔔{unread > 0 && <span className="badge">{unread > 99 ? '99+' : unread}</span>}</button>
+          <button className="icon-btn" onClick={() => g.open({ id: 'search' })} title="Recherche globale" aria-label="Recherche globale"><Icon name="search" size={20} /></button>
+          <button className="icon-btn" onClick={() => { setShowNotes(!showNotes); }} title="Notifications" aria-label="Notifications"><Icon name="bell" size={20} />{unread > 0 && <span className="badge">{unread > 99 ? '99+' : unread}</span>}</button>
         </div>
       </header>
       <nav className="nav" aria-label="Menus">
-        {NAV.map(([id, ic, l]) => (
-          <button key={id} data-nav={id} className={`${MAIN.includes(id) ? 'main' : 'more'} ${(g.panel?.id === id || (!g.panel && g.screen === id)) ? 'on' : ''}`} onClick={() => nav(id)}><span className="ic">{ic}</span><span className="tx">{l}</span></button>
+        {NAV.map(([id, , l]) => (
+          <button key={id} data-nav={id} className={`${MAIN.includes(id) ? 'main' : 'more'} ${(g.panel?.id === id || (!g.panel && g.screen === id)) ? 'on' : ''}`} onClick={() => nav(id)}><span className="ic"><Icon name={id} /></span><span className="tx">{l}</span></button>
         ))}
-        <button className={`main menu-btn ${menu ? 'on' : ''}`} onClick={() => setMenu(!menu)}><span className="ic">☰</span><span className="tx">Menu</span></button>
+        <button className={`main menu-btn ${menu ? 'on' : ''}`} onClick={() => setMenu(!menu)}><span className="ic"><Icon name="menu" /></span><span className="tx">Menu</span></button>
       </nav>
       {menu && (
         <div className="menu-sheet" role="dialog" aria-label="Tous les menus" onClick={() => setMenu(false)}>
           <div className="menu-grid" onClick={(e) => e.stopPropagation()}>
-            {NAV.map(([id, ic, l]) => <button key={id} data-nav={id} className={(g.panel?.id === id || (!g.panel && g.screen === id)) ? 'on' : ''} onClick={() => { setMenu(false); nav(id); }}><span className="ic">{ic}</span>{l}</button>)}
+            {NAV.map(([id, , l]) => <button key={id} data-nav={id} className={(g.panel?.id === id || (!g.panel && g.screen === id)) ? 'on' : ''} onClick={() => { setMenu(false); nav(id); }}><span className="ic"><Icon name={id} size={26} /></span>{l}</button>)}
           </div>
         </div>
       )}

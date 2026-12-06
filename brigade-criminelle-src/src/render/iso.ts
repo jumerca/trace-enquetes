@@ -64,7 +64,7 @@ export function charTexture(s: CharSpec, pose: Pose, frame: number, back: boolea
   const key = `c|${JSON.stringify(s)}|${artEra()}|${pose}|${frame}|${back}`;
   let t = texCache.get(key);
   if (!t) {
-    t = smoothTexture(canvasOf(CHAR_W, CHAR_H, RES, (ctx) => drawCharacter(ctx, s, pose, frame, back)));
+    t = smoothTexture(canvasOf(CHAR_W, CHAR_H, RES, (ctx) => drawCharacter(ctx, s, pose, frame, back, true)));
     texCache.set(key, t);
   }
   return t;

@@ -1,4 +1,4 @@
-# Rapport de tests, fonctionnalités et limites — V0.4.0
+# Rapport de tests, fonctionnalités et limites — V0.5.0
 
 Ce rapport distingue ce qui est **vérifié** (test automatisé ou contrôle manuel documenté) de ce qui
 est **partiel** ou **non réalisé**. Aucune fonctionnalité n'y est déclarée terminée sans preuve.
@@ -97,16 +97,26 @@ ont été examinées une à une (jour, nuit, neige, pluie, étages, mobile).
 ## 3. Performances (indicatives)
 
 Mesure `scripts/perf.cjs`, Chromium sans interface **en rendu logiciel** (pas de GPU) — les chiffres
-réels sur un appareil avec GPU sont supérieurs :
+réels sur un appareil avec GPU sont supérieurs. Les trois versions ont été mesurées **le même jour, sur
+la même machine** (6 décembre 2026), pour comparer à conditions égales :
 
-| Vue (×10) | 1280 × 720 | 412 × 860 |
-|---|---|---|
-| Commissariat | 20 i/s, 31 Mo de tas JS | 41 i/s, 33 Mo |
-| Carte | 18 i/s, 47 Mo | 29 i/s, 44 Mo |
+| Vue (×10, 1280 × 720) | V0.3 | V0.4 | V0.5 |
+|---|---|---|---|
+| Commissariat | 31 i/s | 26-31 i/s | 25-27 i/s |
+| Carte | 9 i/s | 9 i/s | 8-11 i/s |
+
+Les nouveaux effets de la V0.5 coûtent environ 20 % sur le commissariat en rendu logiciel. La première
+version du ciel (sprite plein écran) et du vignettage coûtait davantage (18 i/s) : ils sont désormais
+dessinés par le navigateur en CSS derrière et devant le canevas, et l'occlusion ambiante a été allégée.
+Sur la carte, le coût vient surtout du sol et du bâti, comme en V0.3 ; les détails de sol sont masqués
+en vue d'ensemble. Les mesures plus anciennes de ce rapport (18-20 i/s) avaient été prises sur une
+machine moins chargée : elles ne sont pas comparables.
 
 Simulation : ≈ 0,2 ms par pas de 10 minutes (×10 = 10 pas/s). Taille de sauvegarde : ≈ 0,9 Mo par
-année simulée après allègement des archives. Bundle : 545 ko (174 ko gzip) + PixiJS et React.
-**Non vérifié** : test sur un vrai téléphone Android 4 Go (aucun appareil disponible ici).
+année simulée après allègement des archives.
+**Non vérifié** : test sur un vrai téléphone (aucun appareil disponible ici). Le joueur a indiqué une
+fluidité « plutôt bonne » en V0.3 ; l'adaptation automatique (résolution, puis mode minimal) et le
+mode économie (sans vignettage ni étoiles, moins de nuages) restent en place.
 
 ## 4. Fonctionnalités de la V0.1 demandées (§ 27 du cahier des charges)
 
@@ -139,8 +149,9 @@ année simulée après allègement des archives. Bundle : 545 ko (174 ko gzip) +
   grande affaire scénarisée reste la seule intrigue écrite à la main. Les textes des
   déclarations sont rédigés à la troisième personne (style procès-verbal) ; l'accord en genre de
   quelques phrases génériques reste approximatif.
-- **Graphismes** : personnages, véhicules et mobilier sont dessinés procéduralement (style BD) ;
-  ce ne sont pas des graphismes définitifs. Animations présentes : marche, course, conversation,
+- **Graphismes** : personnages, véhicules et mobilier sont dessinés procéduralement (style BD),
+  avec modelé, ombres, ciel, météo et ambiance (V0.5) ; il ne s'agit pas d'illustrations faites
+  à la main. Les meubles n'ont pas d'ombre portée directionnelle (seulement une ombre de contact). Animations présentes : marche, course, conversation,
   ordinateur, lecture, téléphone, transport de dossiers, assis ; arrivée/départ en véhicule au
   commissariat.
 - **Ville** : les personnes liées aux affaires en cours sont suivies une à une sur la carte (domicile,

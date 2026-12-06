@@ -10,13 +10,14 @@ export function Logo({ className, compact = false }: { className?: string; compa
       </svg>
     );
   return (
-    <svg className={className} viewBox="0 0 600 330" role="img" aria-label="Brigade criminelle Tycoon — Sous haute tension">
+    <svg className={className} viewBox="0 -58 600 388" role="img" aria-label="Brigade criminelle Tycoon — Sous haute tension">
       <defs>
         <linearGradient id="lg-sky" x1="0" x2="0" y1="0" y2="1">
           <stop offset="0" stopColor="#2c3e66" />
           <stop offset="1" stopColor="#d89a3a" />
         </linearGradient>
-        <path id="lg-arc" d="M95 150 A205 205 0 0 1 505 150" />
+        <path id="lg-arc" d="M80 140 A230 230 0 0 1 520 140" />
+        <filter id="lg-glow" x="-20%" y="-20%" width="140%" height="140%"><feGaussianBlur stdDeviation="3" /></filter>
       </defs>
       {/* écusson */}
       <path d="M300 18 L470 52 L462 170 C455 230 390 270 300 300 C210 270 145 230 138 170 L130 52 Z" fill="#1f3a6e" stroke="#1d1a17" strokeWidth="8" />
@@ -31,7 +32,7 @@ export function Logo({ className, compact = false }: { className?: string; compa
       <path d="M332 150 L372 192" stroke="#8a5a2a" strokeWidth="12" strokeLinecap="round" />
       <path d="M282 98 A26 26 0 0 1 312 92" stroke="#fff" strokeWidth="5" fill="none" strokeLinecap="round" opacity=".8" />
       {/* titre */}
-      <text fontFamily="Georgia, serif" fontWeight="900" fontSize="30" fill="#f6efdd" stroke="#1d1a17" strokeWidth="1.2" letterSpacing="4">
+      <text fontFamily="Georgia, serif" fontWeight="900" fontSize="34" fill="#f6efdd" stroke="#1d1a17" strokeWidth="5" paintOrder="stroke" letterSpacing="5">
         <textPath href="#lg-arc" startOffset="50%" textAnchor="middle">BRIGADE CRIMINELLE</textPath>
       </text>
       <text x="300" y="250" textAnchor="middle" fontFamily="Georgia, serif" fontWeight="900" fontSize="78" fill="#d89a3a" stroke="#1d1a17" strokeWidth="5" paintOrder="stroke" letterSpacing="6">TYCOON</text>

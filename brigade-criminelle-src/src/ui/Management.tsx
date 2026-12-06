@@ -204,7 +204,14 @@ export function Media() {
       {active.map((e) => <div key={e.id} className="card"><b>{e.title}</b> <span className="muted">({day(st, e.start)} → {day(st, e.end)})</span><div>{e.text}</div></div>)}
       {!active.length && <div className="muted">Rien de particulier en ce moment.</div>}
       <h3>Revue de presse</h3>
-      {[...st.articles].reverse().slice(0, 40).map((a) => <div key={a.id} className="card" style={{ borderLeft: `6px solid ${a.tone < -0.2 ? 'var(--red)' : a.tone > 0.2 ? 'var(--green)' : 'var(--line)'}` }}><div className="muted">{a.outlet} — {when(st, a.minute)}</div><b>{a.title}</b><div style={{ fontSize: 13 }}>{a.body}</div>{a.erroneous && !a.rectified && <span className="tag p1">Information erronée — à rectifier</span>}{a.caseId && <button className="btn small" style={{ marginLeft: 6 }} onClick={() => g.open({ id: 'case', arg: a.caseId!, tab: 'justice' })}>Dossier</button>}</div>)}
+      <div className="press">{[...st.articles].reverse().slice(0, 40).map((a) => (
+        <article key={a.id} className={`article ${a.tone < -0.2 ? 'neg' : a.tone > 0.2 ? 'pos' : ''}`}>
+          <header><span className="masthead">{a.outlet}</span><time>{when(st, a.minute).slice(0, 10)}</time></header>
+          <h4>{a.title}</h4>
+          <p>{a.body}</p>
+          <footer>{a.tone < -0.2 ? <span className="tone neg">Ton critique</span> : a.tone > 0.2 ? <span className="tone pos">Ton favorable</span> : <span className="tone">Ton neutre</span>}{a.erroneous && !a.rectified && <span className="tag p1">Information erronée — à rectifier</span>}{a.caseId && <button className="btn small" onClick={() => g.open({ id: 'case', arg: a.caseId!, tab: 'justice' })}>Dossier</button>}</footer>
+        </article>
+      ))}</div>
       <p className="muted">La communication institutionnelle distingue les faits confirmés des informations confidentielles et préserve la présomption d'innocence et la protection des victimes.</p>
     </PanelShell>
   );
