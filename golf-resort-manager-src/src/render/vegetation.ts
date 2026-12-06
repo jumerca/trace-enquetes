@@ -8,7 +8,7 @@ import { N, CELL, SN, SCELL, heightAt, treeHeight, treePos, NO_WATER, isBridge }
 import { TREE_KINDS, TreeSpecies, DECIDUOUS } from '../data/environments';
 import { Surf } from '../sim/surfaces';
 import { season } from '../sim/calendar';
-import { hash2 } from '../core/rng';
+import { valueNoise, hash2 } from '../core/rng';
 
 const REGION = 32; // cellules (128 m) : régions assez petites pour que l'élimination hors champ soit efficace
 
@@ -215,7 +215,7 @@ export class VegetationView {
     for (const e of this.extras) { this.group.remove(e); e.dispose(); }
     this.extras = [];
     const w = this.s.world;
-    const rocks: THREE.Matrix4[] = [], bushes: THREE.Matrix4[] = [], bushCol: THREE.Color[] = [];
+    const rocks: THREE.Matrix4[] = [], bushes: THREE.Matrix4[] = [], bushCol: THREE.Color[] = [], blooms: THREE.Matrix4[] = [], bloomCol: THREE.Color[] = [];
     const q = new THREE.Quaternion(), up = new THREE.Vector3(0, 1, 0);
     const density = this.quality === 'eco' ? 0.5 : 1;
     for (let j = 0; j < SN; j += 2) for (let i = 0; i < SN; i += 2) {
@@ -228,11 +228,17 @@ export class VegetationView {
         const k = 0.6 + hash2(i, j, 34) * 2.2;
         q.setFromAxisAngle(up, r * 20);
         rocks.push(new THREE.Matrix4().compose(new THREE.Vector3(x, heightAt(w, x, z) - k * 0.25, z), q, new THREE.Vector3(k * 1.3, k * 0.8, k)));
-      } else if ((s === Surf.Flowers && r < 0.5) || ((s === Surf.Meadow || s === Surf.DeepRough) && r < 0.012)) {
+      } else if (s === Surf.Flowers && r < 0.75) {
+        // touffe fleurie : coussin de feuillage et fleurs de couleur au-dessus, couleurs par taches (massifs homogènes)
+        const k = 0.45 + hash2(i, j, 35) * 0.45;
+        const m = new THREE.Matrix4().compose(new THREE.Vector3(x, heightAt(w, x, z), z), q.setFromAxisAngle(up, r * 9), new THREE.Vector3(k * 1.3, k, k * 1.3));
+        blooms.push(m);
+        const f = valueNoise(x * 0.06, z * 0.06, 37) * 0.75 + hash2(i, j, 36) * 0.25;
+        bloomCol.push(new THREE.Color(f > 0.68 ? '#F2EEE4' : f > 0.55 ? '#D9566F' : f > 0.42 ? '#F0C64A' : f > 0.3 ? '#A177D1' : '#E98A4B'));
+      } else if ((s === Surf.Meadow || s === Surf.DeepRough) && r < 0.012) {
         const k = 0.5 + hash2(i, j, 35) * 0.7;
         bushes.push(new THREE.Matrix4().compose(new THREE.Vector3(x, heightAt(w, x, z), z), q.setFromAxisAngle(up, r * 9), new THREE.Vector3(k * 1.3, k, k * 1.3)));
-        const f = hash2(i, j, 36);
-        bushCol.push(new THREE.Color(s === Surf.Flowers ? (f > 0.75 ? '#C94F6A' : f > 0.5 ? '#E7C24B' : f > 0.25 ? '#9B6CC4' : '#5D8B3A') : '#577F35'));
+        bushCol.push(new THREE.Color('#577F35'));
       }
     }
     const rockGeo = jitter(new THREE.DodecahedronGeometry(1, 0).toNonIndexed(), 0.4, 3);
@@ -244,6 +250,20 @@ export class VegetationView {
     rockM.computeBoundingSphere(); bushM.computeBoundingSphere();
     this.group.add(rockM, bushM);
     this.extras.push(rockM, bushM);
+    if (blooms.length) {
+      // coussin vert commun, fleurs teintées par touffe
+      const cush = colored(jitter(new THREE.IcosahedronGeometry(0.55, 1).scale(1, 0.55, 1).translate(0, 0.2, 0).toNonIndexed(), 0.18, 5, true), new THREE.Color('#4E7E34'), 0.3, true);
+      const fl: THREE.BufferGeometry[] = [];
+      for (let k = 0; k < 9; k++) { const a = k * 2.399, d = 0.12 + Math.sqrt(k / 9) * 0.38; fl.push(new THREE.IcosahedronGeometry(0.1 + (k % 3) * 0.02, 0).translate(Math.cos(a) * d, 0.42 - d * 0.35 + (k % 2) * 0.04, Math.sin(a) * d).toNonIndexed()); }
+      const flGeo = mergeGeometries(fl)!; flGeo.deleteAttribute('uv');
+      if (cush.attributes.uv) cush.deleteAttribute('uv');
+      const base = new THREE.InstancedMesh(cush, new THREE.MeshLambertMaterial({ vertexColors: true }), blooms.length);
+      const head = new THREE.InstancedMesh(flGeo, new THREE.MeshLambertMaterial({ color: '#FFFFFF', emissive: '#FFFFFF', emissiveIntensity: 0.12 }), blooms.length);
+      blooms.forEach((m, k) => { base.setMatrixAt(k, m); head.setMatrixAt(k, m); head.setColorAt(k, bloomCol[k]); });
+      base.receiveShadow = true; head.receiveShadow = true;
+      base.computeBoundingSphere(); head.computeBoundingSphere();
+      this.group.add(base, head); this.extras.push(base, head);
+    }
     this.buildWaterDecor();
   }
 

@@ -287,7 +287,7 @@ export class Engine {
       const iso = Math.max(0, Math.min(1, (this.rig.fov - 32) / (8 - 32)));
       const hpx = this.renderer.getContext().drawingBufferHeight || 800;
       const mpp = (2 * this.rig.camDist * Math.tan((this.rig.fov / 2) * Math.PI / 180)) / hpx;
-      this.post.render(this.renderer, this.scene, this.rig.cam, { edge: 0.12 + d * 0.004, ink: 0.55 + 0.3 * iso, ao: this.degrade >= 1 ? 0 : 1, mpp });
+      this.post.render(this.renderer, this.scene, this.rig.cam, { edge: 0.12 + d * 0.004, ink: (0.55 + 0.3 * iso) * (1 - 0.4 * Math.min(1, Math.max(0, (d - 300) / 600))), ao: this.degrade >= 1 ? 0 : 1, mpp });
     } else this.renderer.render(this.scene, this.rig.cam);
     mark('render');
   }
@@ -368,6 +368,11 @@ export class Engine {
     wm.uniforms.uSky.value.copy(top).lerp(fogC, 0.5);
     wm.uniforms.fogColor.value.copy(fog.color); wm.uniforms.fogNear.value = fog.near; wm.uniforms.fogFar.value = fog.far;
     this.renderer.toneMappingExposure = 0.85 + 0.25 * day;
+    // ombres de nuages au sol : seulement avec un soleil franc (par temps couvert la lumière est déjà diffuse)
+    const tu = this.terrain.terrainU;
+    const cloudGoal = (c.kind === 'cloud' ? 0.9 : c.kind === 'sun' || c.kind === 'heat' || c.kind === 'frost' ? 0.35 : 0) * day;
+    tu.uCloud.value += (cloudGoal - tu.uCloud.value) * 0.02;
+    (tu.uWind.value as THREE.Vector2).set(Math.cos(c.wind.dir), Math.sin(c.wind.dir)).multiplyScalar(0.6 + Math.min(1.4, c.wind.speed / 20));
   }
 
   private weatherFx(dt: number) {

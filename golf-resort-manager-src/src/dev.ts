@@ -23,6 +23,7 @@ let fx = q.get('x'), fz = q.get('z');
 if (q.get('hole')) { const h = s.holes[Number(q.get('hole')) - 1]; fx = String((h.tee[0] + h.green[0]) / 2); fz = String((h.tee[1] + h.green[1]) / 2); if (q.get('end') === 'green') { fx = String(h.green[0]); fz = String(h.green[1]); } if (q.get('end') === 'tee') { fx = String(h.tee[0]); fz = String(h.tee[1]); } }
 if (q.get('focuscart')) { const v = s.vehicles.find((x) => x.kind === 'cart' && x.flight !== undefined); if (v) { fx = String(v.x); fz = String(v.z); } }
 if (q.get('veh')) { const v = s.vehicles.filter((x) => x.kind === q.get('veh'))[Number(q.get('vi') ?? 0)]; if (v) { fx = String(v.x); fz = String(v.z); } }
+if (q.get('water')) { const w = s.world; let bi = -1, bd = -1; for (let k = 0; k < w.water.length; k++) if (w.water[k] !== -9999) { const i = k % 384, j = (k / 384) | 0; let c = 0; for (let b = -3; b <= 3; b++) for (let a = -3; a <= 3; a++) { const kk = (j + b) * 384 + i + a; if (kk >= 0 && kk < w.water.length && w.water[kk] !== -9999) c++; } if (c > bd) { bd = c; bi = k; } } if (bi >= 0) { fx = String((bi % 384) * 4 + 2); fz = String(((bi / 384) | 0) * 4 + 2); } }
 if (q.get('golfer')) { const a = s.agents.find((x) => x.state === 'play'); if (a) { fx = String(a.x); fz = String(a.z); } }
 const hub = s.buildings.find((b) => b.type === (q.get('b') ?? 'clubhouse')) ?? s.buildings[0];
 r.goal.target.set(fx ? Number(fx) : hub.x, 0, fz ? Number(fz) : hub.z);
