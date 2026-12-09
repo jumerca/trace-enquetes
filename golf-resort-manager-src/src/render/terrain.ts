@@ -59,8 +59,8 @@ export class TerrainView {
     this.maskA = mtex(mk.a); this.maskB = mtex(mk.b); this.masks = mk;
     const P = envById(s.envId).palette;
     this.terrainU = {
-      mA: { value: this.maskA }, mB: { value: this.maskB }, uSand: { value: new THREE.Color(P.sand).lerp(new THREE.Color('#D8C595'), 0.5) }, uPath: { value: new THREE.Color('#BDB3A0') }, uRoad: { value: new THREE.Color('#5E6166') },
-      uSnow: { value: 0 }, uFair: { value: new THREE.Color('#7FCB5B') }, uGreenCol: { value: new THREE.Color('#5BC45C') }, uTee: { value: new THREE.Color('#7AC757') }, uDead: { value: new THREE.Color('#A8A05C') }, uIdx: { value: this.turfIdx }, uHH: { value: this.healthU }, uRoughK: this.roughK, uTime: this.uniforms.uTime, uCloud: { value: 0 }, uWind: { value: new THREE.Vector2(1, 0) },
+      mA: { value: this.maskA }, mB: { value: this.maskB }, uSand: { value: new THREE.Color(P.sand).lerp(new THREE.Color('#F7E0A0'), 0.6) }, uPath: { value: new THREE.Color('#E8D6AE') }, uRoad: { value: new THREE.Color('#525B6B') },
+      uSnow: { value: 0 }, uFair: { value: new THREE.Color('#8FD866') }, uGreenCol: { value: new THREE.Color('#A4E77E') }, uTee: { value: new THREE.Color('#92DA68') }, uDead: { value: new THREE.Color('#B8A85E') }, uIdx: { value: this.turfIdx }, uHH: { value: this.healthU }, uRoughK: this.roughK, uTime: this.uniforms.uTime, uCloud: { value: 0 }, uWind: { value: new THREE.Vector2(1, 0) },
     };
     this.material.onBeforeCompile = (sh) => {
       Object.assign(sh.uniforms, this.terrainU);
@@ -123,14 +123,14 @@ float vn(vec2 p){ vec2 i = floor(p), f = fract(p); f = f*f*(3.0-2.0*f); return m
   }
   {
     vec2 q = vWp.xz;
-    float clump = (vn(q * 0.55 + vec2(3.1, 7.7)) - 0.5) * 0.9 * lod(pxm, 0.55);
+    float clump = (vn(q * 0.55 + vec2(3.1, 7.7)) - 0.5) * 0.45 * lod(pxm, 0.55);
     // détails fins calculés seulement de près (de loin ils seraient plus petits qu'un pixel)
     if (pxm < 0.55) {
-      clump += (vn(q * 1.7 + vec2(11.0, 5.0)) - 0.5) * 0.7 * lod(pxm, 1.7) + (vn(q * 4.3) - 0.5) * 0.5 * lod(pxm, 4.3);
+      clump += (vn(q * 1.7 + vec2(11.0, 5.0)) - 0.5) * 0.3 * lod(pxm, 1.7) + (vn(q * 4.3) - 0.5) * 0.2 * lod(pxm, 4.3);
       // brins : traits fins orientés
-      if (pxm < 0.08) rough *= 1.0 + (vn(vec2(q.x * 26.0 + q.y * 6.0, q.y * 3.0 - q.x * 1.5)) - 0.5) * 0.22 * lod(pxm, 13.0);
+      if (pxm < 0.08) rough *= 1.0 + (vn(vec2(q.x * 26.0 + q.y * 6.0, q.y * 3.0 - q.x * 1.5)) - 0.5) * 0.1 * lod(pxm, 13.0);
     }
-    rough *= mix(vec3(1.0), clump < 0.0 ? vec3(0.86, 0.92, 0.98) : vec3(1.07, 1.05, 0.9), min(1.0, abs(clump) * 1.4));
+    rough *= mix(vec3(1.0), clump < 0.0 ? vec3(0.88, 0.94, 0.98) : vec3(1.06, 1.05, 0.92), min(1.0, abs(clump) * 1.4));
   }
   // ---- gazons tondus : fairway, premier rough, avant-green, green, départ
   vec3 fair = mix(uDead, uFair, hk), green = mix(uDead, uGreenCol, hk), tee = mix(uDead, uTee, hk);
@@ -142,7 +142,7 @@ float vn(vec2 p){ vec2 i = floor(p), f = fract(p); f = f*f*(3.0-2.0*f); return m
   vec3 col = rough;
   vec3 cut = mix(rough, fair, 0.5) * 0.97;
   col = mix(col, cut, firstCut * alive);
-  col = mix(col, fair * (1.0 + (fband - 0.5) * 0.2 * health), mFair * alive * (1.0 - mTee));
+  col = mix(col, fair * (1.0 + (fband - 0.5) * 0.24 * health), mFair * alive * (1.0 - mTee));
   col = mix(col, tee * (1.0 + (tband - 0.5) * 0.14), mTee);
   col = mix(col, mix(fair, green, 0.55) * 0.95, collar);
   // green : croisillon de tonte et léger lustre au centre
@@ -306,12 +306,19 @@ float vn(vec2 p){ vec2 i = floor(p), f = fract(p); f = f*f*(3.0-2.0*f); return m
 
 }
 
+/** couleur d'eau « dessin animé » : plus claire et plus saturée que la palette naturaliste de l'environnement */
+function vividColor(hex: string, sat: number, light: number) {
+  const c = new THREE.Color(hex), h = { h: 0, s: 0, l: 0 };
+  c.getHSL(h, THREE.SRGBColorSpace);
+  return new THREE.Color().setHSL(h.h, Math.min(1, h.s * sat), Math.min(0.85, h.l * light), THREE.SRGBColorSpace);
+}
+
 function makeWaterMaterial(s: GameState, u: { uTime: { value: number } }, wDepth: THREE.DataTexture) {
   const P = envById(s.envId).palette;
   return new THREE.ShaderMaterial({
     // l'eau écrit sa profondeur : contours et ombrage de la passe stylisée suivent la surface, pas le lit
     transparent: true, depthWrite: true,
-    uniforms: { ...u, uWD: { value: wDepth }, uShallow: { value: new THREE.Color(P.water) }, uDeep: { value: new THREE.Color(P.deepWater) }, uSandW: { value: new THREE.Color(P.sand) }, uSky: { value: new THREE.Color(P.sky) }, uSun: { value: new THREE.Vector3(0.4, 0.8, 0.3) }, uLight: { value: 1 }, fogColor: { value: new THREE.Color() }, fogNear: { value: 1 }, fogFar: { value: 1e5 } },
+    uniforms: { ...u, uWD: { value: wDepth }, uShallow: { value: vividColor(P.water, 1.35, 1.25) }, uDeep: { value: vividColor(P.deepWater, 1.3, 1.45) }, uSandW: { value: new THREE.Color(P.sand) }, uSky: { value: new THREE.Color(P.sky) }, uSun: { value: new THREE.Vector3(0.4, 0.8, 0.3) }, uLight: { value: 1 }, fogColor: { value: new THREE.Color() }, fogNear: { value: 1 }, fogFar: { value: 1e5 } },
     vertexShader: `attribute float depth; varying float vD; varying vec3 vW; varying float vFogDepth;
       void main(){ vD = depth; vec4 w = modelMatrix * vec4(position, 1.0); vW = w.xyz; vec4 mv = viewMatrix * w; vFogDepth = -mv.z; gl_Position = projectionMatrix * mv; }`,
     fragmentShader: `uniform float uTime; uniform sampler2D uWD; uniform vec3 uShallow; uniform vec3 uDeep; uniform vec3 uSandW; uniform vec3 uSky; uniform vec3 uSun; uniform float uLight; uniform vec3 fogColor; uniform float fogNear; uniform float fogFar;
@@ -349,7 +356,7 @@ function makeWaterMaterial(s: GameState, u: { uTime: { value: number } }, wDepth
         vec3 v = normalize(cameraPosition - vW);
         float fres = pow(1.0 - max(dot(n, v), 0.0), 3.0);
         // eau de maquette : bord clair transparent, eau moyenne, fond profond, transitions nettes mais courbes
-        vec3 lagoon = mix(uShallow * vec3(0.7, 1.25, 1.05), vec3(0.16, 0.6, 0.55), 0.45);
+        vec3 lagoon = mix(uShallow * vec3(0.7, 1.2, 1.05), vec3(0.3, 0.86, 0.82), 0.5);
         float b1 = smoothstep(0.6 - fw, 0.6 + fw, dS), b2 = smoothstep(1.7 - fw * 1.5, 1.7 + fw * 1.5, dS);
         vec3 col = mix(lagoon, uShallow, b1);
         col = mix(col, uDeep, b2 * (0.78 + 0.22 * clamp((dS - 1.7) / 3.0, 0.0, 1.0)));
@@ -367,7 +374,7 @@ function makeWaterMaterial(s: GameState, u: { uTime: { value: number } }, wDepth
         float spec = pow(max(dot(r, v), 0.0), 80.0);
         col = col * uLight + spec * vec3(1.0, 0.97, 0.9) * uLight;
         // écume : un trait blanc fin (environ deux pixels) contre la rive, et une onde fine qui va et vient
-        float rim = 1.0 - smoothstep(shore + fw * 1.2, shore + fw * 2.4, dS);
+        float rim = 1.0 - smoothstep(shore + fw * 1.6, shore + fw * 2.8, dS);
         float ring = 0.3 + 0.07 * sin(t * 1.3 + vn(p * 0.2) * 6.0);
         float wave = (1.0 - smoothstep(fw * 0.6, fw * 1.4, abs(dS - ring))) * step(0.55, vn(p * 0.7 + t * 0.1));
         col = mix(col, vec3(0.96, 0.99, 0.98) * uLight, max(rim * 0.85, wave * 0.45));

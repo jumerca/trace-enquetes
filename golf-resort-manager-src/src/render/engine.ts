@@ -28,13 +28,15 @@ export class Engine {
   veg!: VegetationView;
   people: PeopleView;
   dyn: DynamicView;
-  private sun = new THREE.DirectionalLight('#FFF4E0', 2.6);
-  private hemi = new THREE.HemisphereLight('#CFE8FF', '#5A6B3A', 1.1);
+  private sun = new THREE.DirectionalLight('#FFF4E0', 2.4);
+  // ciel clair et sol vert lumineux : faces à l'ombre colorées, jamais sombres (rendu « dessin animé »)
+  private hemi = new THREE.HemisphereLight('#DDEEFF', '#9DBB6E', 1.6);
   private sky: THREE.Mesh;
   private skyMat: THREE.ShaderMaterial;
   private bGroup = new THREE.Group();
   private bMeshes = new Map<number, { key: string; obj: THREE.Group }>();
-  private glassMat = new THREE.MeshLambertMaterial({ color: '#3B5566', emissive: '#FFC870', emissiveIntensity: 0 });
+  // vitres bleu ciel lumineuses (dessin animé), éclairées en jaune la nuit
+  private glassMat = new THREE.MeshLambertMaterial({ color: '#7CC6E6', emissive: '#FFC870', emissiveIntensity: 0 });
   private bMat = buildingMaterial();
   private rain: THREE.LineSegments;
   private snow: THREE.Points;
@@ -60,8 +62,9 @@ export class Engine {
     this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance', preserveDrawingBuffer: false });
     this.renderer.setPixelRatio(this.pixelRatio());
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
-    this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    this.renderer.toneMappingExposure = 1.05;
+    // réponse neutre : couleurs franches et saturées conservées (l'ACES les assombrissait et les ternissait)
+    this.renderer.toneMapping = THREE.NeutralToneMapping;
+    this.renderer.toneMappingExposure = 1.0;
     this.renderer.shadowMap.enabled = quality !== 'eco';
     // carte d'ombre recalculée une image sur deux (voir frame)
     this.renderer.shadowMap.autoUpdate = false;
@@ -73,6 +76,8 @@ export class Engine {
     this.sun.castShadow = quality !== 'eco';
     this.sun.shadow.mapSize.set(quality === 'ultra' ? 4096 : 2048, quality === 'ultra' ? 4096 : 2048);
     this.sun.shadow.bias = -0.0004; this.sun.shadow.normalBias = 0.6;
+    // ombres aux bords doux
+    this.sun.shadow.radius = 2.5;
     this.scene.add(this.sun, this.sun.target, this.hemi);
     this.skyMat = new THREE.ShaderMaterial({
       side: THREE.BackSide, depthWrite: false, fog: false,
@@ -153,7 +158,7 @@ export class Engine {
     if (!b.walkable) {
       const base = baseHeight(this.s, b);
       let low = base; for (const [dx, dz] of [[-0.5, -0.5], [0.5, -0.5], [-0.5, 0.5], [0.5, 0.5]]) low = Math.min(low, heightAt(this.s.world, b.x + dx * (b.rot % 2 ? b.d : b.w), b.z + dz * (b.rot % 2 ? b.w : b.d)));
-      if (base - low > 0.15) { const p = new THREE.Mesh(new THREE.BoxGeometry(b.w + 0.6, base - low + 0.4, b.d + 0.6), new THREE.MeshLambertMaterial({ color: '#A89F8E' })); p.position.y = -(base - low) / 2 - 0.1; g.add(p); }
+      if (base - low > 0.15) { const p = new THREE.Mesh(new THREE.BoxGeometry(b.w + 0.6, base - low + 0.4, b.d + 0.6), new THREE.MeshLambertMaterial({ color: '#D8CBB2' })); p.position.y = -(base - low) / 2 - 0.1; g.add(p); }
     }
     if (b.type === 'practice') { const dg = rangeDecor(b); const dm = new THREE.Mesh(dg, this.bMat); dm.position.y = 0; g.add(dm); }
     g.position.set(b.x, baseHeight(this.s, b), b.z);
@@ -271,7 +276,7 @@ export class Engine {
     this.syncBuildings();
     mark('veg+bld');
     this.terrain.uniforms.uTime.value = this.realT;
-    this.people.scale = 1.12 * Math.min(1.7, Math.max(1, 1 + (this.rig.dist - 50) / 160));
+    this.people.scale = 1.3 * Math.min(1.7, Math.max(1, 1 + (this.rig.dist - 50) / 160));
     this.people.update(s, now(s) + (this.realT % 1) * 0);
     mark('people');
     this.dyn.update(s, this.realT, this.follow?.kind === 'flight' ? this.follow.id : this.followFlightId(), this.rig.dist);
@@ -287,7 +292,7 @@ export class Engine {
       const iso = Math.max(0, Math.min(1, (this.rig.fov - 32) / (8 - 32)));
       const hpx = this.renderer.getContext().drawingBufferHeight || 800;
       const mpp = (2 * this.rig.camDist * Math.tan((this.rig.fov / 2) * Math.PI / 180)) / hpx;
-      this.post.render(this.renderer, this.scene, this.rig.cam, { edge: 0.12 + d * 0.004, ink: (0.55 + 0.3 * iso) * (1 - 0.4 * Math.min(1, Math.max(0, (d - 300) / 600))), ao: this.degrade >= 1 ? 0 : 1, mpp });
+      this.post.render(this.renderer, this.scene, this.rig.cam, { edge: 0.12 + d * 0.004, ink: (0.7 + 0.25 * iso) * (1 - 0.35 * Math.min(1, Math.max(0, (d - 300) / 600))), ao: this.degrade >= 1 ? 0 : 1, mpp });
     } else this.renderer.render(this.scene, this.rig.cam);
     mark('render');
   }
@@ -329,7 +334,9 @@ export class Engine {
     const c = currentConditions(s);
     const overcast = c.kind === 'rain' || c.kind === 'storm' || c.kind === 'snow' ? 0.45 : c.kind === 'cloud' || c.kind === 'fog' ? 0.72 : 1;
     const day = Math.max(0, Math.min(1, elev * 4.5 + 0.42));
-    const sd = new THREE.Vector3(Math.cos(az) * Math.cos(Math.max(0.08, elev)), Math.sin(Math.max(0.08, elev)), Math.sin(az) * Math.cos(Math.max(0.08, elev)) * 0.6 + 0.3).normalize();
+    // soleil « de studio » toujours assez haut : ombres courtes et propres sous les objets, à toute heure
+    const le = Math.max(0.08, 0.66 + Math.max(0, elev) * 0.42);
+    const sd = new THREE.Vector3(Math.cos(az) * Math.cos(le), Math.sin(le), Math.sin(az) * Math.cos(le) * 0.6 + 0.3).normalize();
     const t = this.rig.target;
     // zone d'ombre par paliers et centre calé sur la grille des texels : pas de scintillement quand la caméra bouge
     const span = Math.min(520, 60 * Math.pow(1.3, Math.ceil(Math.log(Math.max(60, this.rig.dist * 1.1) / 60) / Math.log(1.3))));
@@ -343,9 +350,9 @@ export class Engine {
     if (sc.right !== span) { sc.left = -span; sc.right = span; sc.top = span; sc.bottom = -span; sc.near = 100; sc.far = 2200; sc.updateProjectionMatrix(); }
     const warm = Math.max(0, 1 - elev * 2.5);
     this.sun.color.setRGB(1, 0.93 - warm * 0.25, 0.82 - warm * 0.4);
-    this.sun.intensity = 2.7 * day * overcast;
-    this.hemi.intensity = 0.35 + 0.9 * day * (0.6 + overcast * 0.4);
-    this.hemi.color.setRGB(0.78 + 0.1 * day, 0.86, 0.95);
+    this.sun.intensity = 2.3 * day * overcast;
+    this.hemi.intensity = 0.45 + 1.25 * day * (0.65 + overcast * 0.35);
+    this.hemi.color.setRGB(0.8 + 0.1 * day, 0.88, 0.98);
     const env = envById(this.envId);
     const fogC = new THREE.Color(env.palette.fog).multiplyScalar(0.25 + 0.75 * day);
     if (overcast < 1) fogC.lerp(new THREE.Color('#9AA4AA').multiplyScalar(0.3 + 0.7 * day), 0.6);
@@ -367,7 +374,7 @@ export class Engine {
     wm.uniforms.uSun.value.copy(sd); wm.uniforms.uLight.value = 0.35 + 0.65 * day * (0.5 + overcast * 0.5);
     wm.uniforms.uSky.value.copy(top).lerp(fogC, 0.5);
     wm.uniforms.fogColor.value.copy(fog.color); wm.uniforms.fogNear.value = fog.near; wm.uniforms.fogFar.value = fog.far;
-    this.renderer.toneMappingExposure = 0.85 + 0.25 * day;
+    this.renderer.toneMappingExposure = 0.8 + 0.25 * day;
     // ombres de nuages au sol : seulement avec un soleil franc (par temps couvert la lumière est déjà diffuse)
     const tu = this.terrain.terrainU;
     const cloudGoal = (c.kind === 'cloud' ? 0.9 : c.kind === 'sun' || c.kind === 'heat' || c.kind === 'frost' ? 0.35 : 0) * day;
@@ -580,12 +587,13 @@ float pattern(float mt, vec3 p, vec3 n){
     k = mix(1.0, 0.86 + 0.14 * (0.5 + 0.5 * sin(x * 6.2831 / 0.15)), fade) * (0.96 + bn(p.xy * 0.8 + p.z) * 0.08);
   } else if (mt < 5.5) { // enduit
     k = 0.93 + bn(vec2(u, p.y) * 3.0) * 0.08 + bn(vec2(u, p.y) * 0.4) * 0.06;
-    k *= 1.0 - smoothstep(0.6, 0.0, p.y - floor(p.y / 100.0) * 100.0) * 0.0;
   }
-  return k;
+  // motifs adoucis : de la matière, sans le grain d'une photo (rendu « dessin animé »)
+  float amt = mt < 1.5 ? 0.45 : (mt < 2.5 || (mt > 5.5 && mt < 6.5)) ? 0.75 : mt < 3.5 ? 0.7 : mt < 4.5 ? 0.6 : 0.4;
+  return mix(1.0, k, amt);
 }`)
       .replace('#include <color_fragment>', '#include <color_fragment>\ndiffuseColor.rgb *= pattern(vMat, vWp, normalize(vWn));');
   };
-  m.customProgramCacheKey = () => 'bmat1';
+  m.customProgramCacheKey = () => 'bmat2';
   return m;
 }

@@ -16,6 +16,8 @@ if (q.get('carts')) {
   if (q.get('expand')) { s.mode = 'sandbox'; const p = planExpansion(s); if (typeof p !== 'string') applyExpansion(s, p); }
 }
 while (s.time.sec < until) step(s, 1);
+// ?clock=22 : avance l'horloge sans simuler (contrôle de l'éclairage de nuit)
+if (q.get('clock')) s.time.sec = Number(q.get('clock')) * 3600;
 const e = new Engine(document.getElementById('c') as HTMLCanvasElement, s, (q.get('q') as 'ultra') ?? 'balanced');
 e.resize();
 const r = e.rig;

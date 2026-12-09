@@ -41,14 +41,23 @@ function colored(g: THREE.BufferGeometry, c: THREE.Color, shade = 0, tones = fal
   return g;
 }
 const W = new THREE.Color(1, 1, 1);
+/** normales de sphère (la version allégée de l'icosaèdre a sinon des normales par face, d'où un aspect taillé) */
+function roundNormals(g: THREE.BufferGeometry) {
+  const p = g.attributes.position as THREE.BufferAttribute, nr = new Float32Array(p.count * 3), v = new THREE.Vector3();
+  for (let i = 0; i < p.count; i++) { v.fromBufferAttribute(p, i).normalize(); nr.set([v.x, v.y, v.z], i * 3); }
+  g.setAttribute('normal', new THREE.BufferAttribute(nr, 3));
+  return g;
+}
 
 /** géométries normalisées (hauteur 1) : [tronc, houppier] */
 function speciesGeo(sp: TreeSpecies, lowPoly: boolean): [THREE.BufferGeometry, THREE.BufferGeometry] {
   const det = lowPoly ? 0 : 1;
-  const bark = new THREE.Color('#77583F');
-  // touffe de feuillage : sphère légèrement bosselée, normales arrondies, nuance propre à chaque touffe
+  const bark = new THREE.Color('#8A5A3A');
+  // touffe de feuillage : boule ronde à peine bosselée, normales de sphère (ombrage doux même en version allégée),
+  // nuance propre à chaque touffe
   const blob = (r: number, x: number, y: number, z: number, sx = 1, sy = 1, sz = 1, seed = 1) => {
-    const g = jitter(new THREE.IcosahedronGeometry(r, det).scale(sx, sy, sz).translate(x, y, z), 0.16, seed, true);
+    const g0 = roundNormals(new THREE.IcosahedronGeometry(r, det));
+    const g = jitter(g0.scale(sx, sy, sz).translate(x, y, z), 0.1, seed, true);
     g.setAttribute('tone', new THREE.BufferAttribute(new Float32Array(g.attributes.position.count).fill(0.9 + (seed % 3) * 0.08), 1));
     return g;
   };
@@ -74,7 +83,7 @@ function speciesGeo(sp: TreeSpecies, lowPoly: boolean): [THREE.BufferGeometry, T
     }
     case 'cypress': {
       const tr = colored(new THREE.CylinderGeometry(0.02, 0.03, 0.15, 5).translate(0, 0.075, 0), bark);
-      return [tr, colored(jitter(new THREE.IcosahedronGeometry(0.5, det).scale(0.22, 1, 0.22).translate(0, 0.55, 0).toNonIndexed(), 0.1, 11, true), W, 0.3, true)];
+      return [tr, colored(jitter(roundNormals(new THREE.IcosahedronGeometry(0.5, det)).scale(0.22, 1, 0.22).translate(0, 0.55, 0).toNonIndexed(), 0.06, 11, true), W, 0.3, true)];
     }
     case 'olive': {
       const tr = colored(mergeGeometries([new THREE.CylinderGeometry(0.06, 0.1, 0.45, 6).translate(0, 0.22, 0).rotateZ(0.12).toNonIndexed(), new THREE.CylinderGeometry(0.04, 0.06, 0.35, 5).translate(0.08, 0.4, 0).rotateZ(-0.3).toNonIndexed()])!, new THREE.Color('#6B5B48'));
@@ -100,15 +109,16 @@ function speciesGeo(sp: TreeSpecies, lowPoly: boolean): [THREE.BufferGeometry, T
 
 /** teinte du feuillage selon l'essence, la saison et l'individu */
 export function foliage(sp: TreeSpecies, se: string, k: number, out: THREE.Color) {
-  const ev: Record<string, string> = { pine: '#4A7A3B', fir: '#2C5232', cypress: '#30502E', olive: '#7D8F62', palm: '#5C8A3A', gorse: '#5E7A35' };
+  // verts francs et lumineux (style dessin animé)
+  const ev: Record<string, string> = { pine: '#3F9A4A', fir: '#2E8048', cypress: '#2F7D42', olive: '#8DB05E', palm: '#5DB040', gorse: '#6FA43A' };
   if (!DECIDUOUS.has(sp)) {
     out.set(ev[sp] ?? '#3F6B34');
-    if (sp === 'gorse' && se === 'printemps') out.set(k > 0.35 ? '#D9B526' : '#6E8A3A');
+    if (sp === 'gorse' && se === 'printemps') out.set(k > 0.35 ? '#F2C82E' : '#7AAE3E');
     if (se === 'hiver') out.multiplyScalar(0.86);
-  } else if (se === 'printemps') out.set(k > 0.985 && sp !== 'pine' && sp !== 'fir' ? '#E3B9C9' : sp === 'birch' ? '#8DBB52' : k > 0.5 ? '#6E9F42' : '#7AAA48');
-  else if (se === 'été') out.set(sp === 'birch' ? '#6FA046' : sp === 'chestnut' ? '#4E7F34' : '#58893A');
-  else if (se === 'automne') out.set(k > 0.66 ? '#C9622E' : k > 0.33 ? '#D9A23A' : sp === 'birch' ? '#E2C04A' : '#9B7B33');
-  else out.set('#7C6E5E');
+  } else if (se === 'printemps') out.set(k > 0.985 && sp !== 'pine' && sp !== 'fir' ? '#F4B6CE' : sp === 'birch' ? '#9AD255' : k > 0.5 ? '#6DBA45' : '#80C64A');
+  else if (se === 'été') out.set(sp === 'birch' ? '#7FC24A' : sp === 'chestnut' ? '#4CA23E' : '#58AE40');
+  else if (se === 'automne') out.set(k > 0.66 ? '#EC6A30' : k > 0.33 ? '#F4B43A' : sp === 'birch' ? '#F2D04A' : '#CF9236');
+  else out.set('#9A8670');
   out.multiplyScalar(0.88 + k * 0.24);
   return out;
 }
@@ -238,13 +248,13 @@ export class VegetationView {
       } else if ((s === Surf.Meadow || s === Surf.DeepRough) && r < 0.012) {
         const k = 0.5 + hash2(i, j, 35) * 0.7;
         bushes.push(new THREE.Matrix4().compose(new THREE.Vector3(x, heightAt(w, x, z), z), q.setFromAxisAngle(up, r * 9), new THREE.Vector3(k * 1.3, k, k * 1.3)));
-        bushCol.push(new THREE.Color('#577F35'));
+        bushCol.push(new THREE.Color('#4E9E3A'));
       }
     }
     const rockGeo = jitter(new THREE.DodecahedronGeometry(1, 0).toNonIndexed(), 0.4, 3);
-    const rockM = new THREE.InstancedMesh(rockGeo, new THREE.MeshLambertMaterial({ color: '#9B968B', flatShading: true }), Math.max(1, rocks.length));
+    const rockM = new THREE.InstancedMesh(rockGeo, new THREE.MeshLambertMaterial({ color: '#AEB3B8', flatShading: true }), Math.max(1, rocks.length));
     rocks.forEach((m, k) => rockM.setMatrixAt(k, m)); rockM.count = rocks.length; rockM.castShadow = this.quality === 'ultra'; rockM.receiveShadow = true;
-    const bushGeo = jitter(new THREE.IcosahedronGeometry(0.7, 0).translate(0, 0.45, 0).toNonIndexed(), 0.35, 4);
+    const bushGeo = jitter(roundNormals(new THREE.IcosahedronGeometry(0.7, 1)).translate(0, 0.45, 0).toNonIndexed(), 0.12, 4, true);
     const bushM = new THREE.InstancedMesh(bushGeo, new THREE.MeshLambertMaterial({ color: '#FFFFFF' }), Math.max(1, bushes.length));
     bushes.forEach((m, k) => { bushM.setMatrixAt(k, m); bushM.setColorAt(k, bushCol[k]); }); bushM.count = bushes.length;
     rockM.computeBoundingSphere(); bushM.computeBoundingSphere();
@@ -252,7 +262,7 @@ export class VegetationView {
     this.extras.push(rockM, bushM);
     if (blooms.length) {
       // coussin vert commun, fleurs teintées par touffe
-      const cush = colored(jitter(new THREE.IcosahedronGeometry(0.55, 1).scale(1, 0.55, 1).translate(0, 0.2, 0).toNonIndexed(), 0.18, 5, true), new THREE.Color('#4E7E34'), 0.3, true);
+      const cush = colored(jitter(new THREE.IcosahedronGeometry(0.55, 1).scale(1, 0.55, 1).translate(0, 0.2, 0).toNonIndexed(), 0.18, 5, true), new THREE.Color('#4E9E38'), 0.3, true);
       const fl: THREE.BufferGeometry[] = [];
       for (let k = 0; k < 9; k++) { const a = k * 2.399, d = 0.12 + Math.sqrt(k / 9) * 0.38; fl.push(new THREE.IcosahedronGeometry(0.1 + (k % 3) * 0.02, 0).translate(Math.cos(a) * d, 0.42 - d * 0.35 + (k % 2) * 0.04, Math.sin(a) * d).toNonIndexed()); }
       const flGeo = mergeGeometries(fl)!; flGeo.deleteAttribute('uv');
@@ -302,7 +312,7 @@ export class VegetationView {
     const parts: THREE.BufferGeometry[] = [];
     for (let k = 0; k < 7; k++) {
       const a = k * 2.4, d = 0.15 + (k % 3) * 0.18, h = 1.1 + (k % 4) * 0.25;
-      parts.push(colored(new THREE.ConeGeometry(0.05, h, 3).translate(Math.cos(a) * d, h / 2, Math.sin(a) * d).rotateZ((k % 2 ? 1 : -1) * 0.08).toNonIndexed(), new THREE.Color(k % 3 ? '#6F8E3F' : '#88A04A')));
+      parts.push(colored(new THREE.ConeGeometry(0.05, h, 3).translate(Math.cos(a) * d, h / 2, Math.sin(a) * d).rotateZ((k % 2 ? 1 : -1) * 0.08).toNonIndexed(), new THREE.Color(k % 3 ? '#6CAE44' : '#8CC24E')));
       if (k % 3 === 0) parts.push(colored(new THREE.CylinderGeometry(0.05, 0.05, 0.28, 5).translate(Math.cos(a) * d, h * 0.82, Math.sin(a) * d).toNonIndexed(), new THREE.Color('#6B4A2E')));
     }
     const reedGeo = mergeGeometries(parts)!;
@@ -310,7 +320,7 @@ export class VegetationView {
     const lp: THREE.BufferGeometry[] = [];
     for (let k = 0; k < 3; k++) {
       const a = k * 2.1, d = k ? 0.9 : 0;
-      lp.push(colored(new THREE.CircleGeometry(0.45 + k * 0.08, 10, 0.3, Math.PI * 2 - 0.6).rotateX(-Math.PI / 2).rotateY(a * 1.7).translate(Math.cos(a) * d, k * 0.005, Math.sin(a) * d).toNonIndexed(), new THREE.Color(k ? '#4F8B3D' : '#5D9A45')));
+      lp.push(colored(new THREE.CircleGeometry(0.45 + k * 0.08, 10, 0.3, Math.PI * 2 - 0.6).rotateX(-Math.PI / 2).rotateY(a * 1.7).translate(Math.cos(a) * d, k * 0.005, Math.sin(a) * d).toNonIndexed(), new THREE.Color(k ? '#4FA443' : '#62B84C')));
     }
     lp.push(colored(new THREE.IcosahedronGeometry(0.16, 0).scale(1, 0.6, 1).translate(0.05, 0.08, 0.02).toNonIndexed(), new THREE.Color('#F2C6D6')));
     const padGeo = mergeGeometries(lp.map((g) => { g.deleteAttribute('uv'); return g; }))!;

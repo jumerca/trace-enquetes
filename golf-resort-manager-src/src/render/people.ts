@@ -1,6 +1,7 @@
-// Personnages 3D : corps articulé et instancié (bassin, buste galbé, cou, tête avec nez et oreilles, coiffure ou
-// casquette, manches, bras et avant-bras, mains, cuisses, jambes, chaussures, jupe), membres pilotés par cinématique
-// inverse (coudes et genoux qui plient, pieds posés au sol), swing dans un plan incliné, sac posé pendant le jeu.
+// Personnages 3D au style « dessin animé » : grosse tête ronde avec yeux et sourire, corps trapu, jambes courtes,
+// mains rondes. Corps articulé et instancié (bassin, buste, tête, coiffure ou casquette, manches, bras et avant-bras,
+// mains, cuisses, jambes, chaussures, jupe), membres pilotés par cinématique inverse (coudes et genoux qui plient,
+// pieds posés au sol), swing dans un plan incliné, sac posé pendant le jeu.
 // Une instance par pièce : quelques dizaines d'appels de dessin pour toute la foule.
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
@@ -10,7 +11,7 @@ import { golferById } from '../sim/state';
 import { ROLES } from '../data/staff';
 
 const MAX = 420;
-const PARTS = ['pelvis', 'torso', 'head', 'hair', 'cap', 'skirt', 'sleeveL', 'sleeveR', 'upperL', 'upperR', 'foreL', 'foreR', 'handL', 'handR', 'thighL', 'thighR', 'shinL', 'shinR', 'shoeL', 'shoeR', 'bag', 'club'] as const;
+const PARTS = ['pelvis', 'torso', 'head', 'eyes', 'hair', 'cap', 'skirt', 'sleeveL', 'sleeveR', 'upperL', 'upperR', 'foreL', 'foreR', 'handL', 'handR', 'thighL', 'thighR', 'shinL', 'shinR', 'shoeL', 'shoeR', 'bag', 'club'] as const;
 type Part = (typeof PARTS)[number];
 
 function paint(g: THREE.BufferGeometry, c = '#FFFFFF') {
@@ -25,37 +26,56 @@ function paint(g: THREE.BufferGeometry, c = '#FFFFFF') {
 const limb = (r0: number, r1: number, L: number) => paint(new THREE.CapsuleGeometry((r0 + r1) / 2, L - (r0 + r1), 4, 8).scale(r0 / ((r0 + r1) / 2), 1, r0 / ((r0 + r1) / 2)).translate(0, -L / 2, 0));
 function lathe(profile: [number, number][], seg = 14) { return new THREE.LatheGeometry(profile.map(([r, y]) => new THREE.Vector2(r, y)), seg); }
 
-const UPPER = 0.29, FORE = 0.27, THIGH = 0.43, SHIN = 0.42;
+// proportions trapues : jambes et bras courts, grosse tête (environ un tiers de la hauteur)
+const UPPER = 0.22, FORE = 0.2, THIGH = 0.3, SHIN = 0.29;
+/** hauteur du bassin debout et assis, aplatissement du buste, rayon de la tête */
+const HIP = 0.65, SIT_HIP = 0.35, TSY = 0.86, HR = 0.205;
+/** centre de la tête dans son repère (base du cou à l'origine) */
+const HEADC = 0.05 + HR * 0.95;
+/** hauteur des épaules au-dessus du bassin, allonge des bras tendus (swing) */
+const CHEST = 0.05 + 0.48 * TSY, REACH = 0.43;
+/** longueur du club ramenée à la taille du personnage (la tête de club touche le sol à l'adresse) */
+const CLUBK = 0.68;
 
 function geos(): Record<Part, THREE.BufferGeometry> {
-  const torso = paint(lathe([[0.001, -0.02], [0.15, 0], [0.155, 0.08], [0.165, 0.22], [0.19, 0.36], [0.2, 0.45], [0.17, 0.53], [0.07, 0.57], [0.001, 0.575]]).scale(1, 1, 0.66));
-  const collar = paint(new THREE.TorusGeometry(0.06, 0.018, 5, 12).rotateX(Math.PI / 2).translate(0, 0.56, 0.01), '#EDEDED');
+  // buste rond et court
+  const torso = paint(lathe([[0.001, -0.02], [0.16, 0], [0.178, 0.1], [0.185, 0.24], [0.19, 0.37], [0.175, 0.46], [0.125, 0.54], [0.05, 0.575], [0.001, 0.58]]).scale(1, 1, 0.74));
+  const collar = paint(new THREE.TorusGeometry(0.065, 0.02, 5, 12).rotateX(Math.PI / 2).translate(0, 0.56, 0.01), '#EDEDED');
+  // tête : grosse sphère, petit nez rond, oreilles ; le cou est court
   const head = mergeGeometries([
-    paint(new THREE.CylinderGeometry(0.045, 0.05, 0.09, 8).translate(0, 0.04, 0)),
-    paint(new THREE.SphereGeometry(0.098, 14, 10).scale(0.9, 1.08, 1).translate(0, 0.17, 0.005)),
-    paint(new THREE.ConeGeometry(0.018, 0.04, 5).rotateX(Math.PI / 2).translate(0, 0.16, 0.1)),
-    paint(new THREE.SphereGeometry(0.022, 6, 5).scale(0.5, 1, 1).translate(0.09, 0.165, 0)),
-    paint(new THREE.SphereGeometry(0.022, 6, 5).scale(0.5, 1, 1).translate(-0.09, 0.165, 0)),
-    paint(new THREE.SphereGeometry(0.03, 6, 4).scale(1.2, 0.5, 0.8).translate(0, 0.085, 0.07)),
+    paint(new THREE.CylinderGeometry(0.05, 0.055, 0.07, 8).translate(0, 0.035, 0)),
+    paint(new THREE.SphereGeometry(HR, 18, 12).scale(1, 0.95, 0.95).translate(0, HEADC, 0)),
+    paint(new THREE.SphereGeometry(HR * 0.11, 8, 6).scale(1.1, 0.9, 1).translate(0, HEADC - HR * 0.14, HR * 0.93)),
+    paint(new THREE.SphereGeometry(HR * 0.2, 8, 6).scale(0.5, 1, 0.8).translate(HR * 0.98, HEADC - 0.01, 0)),
+    paint(new THREE.SphereGeometry(HR * 0.2, 8, 6).scale(0.5, 1, 0.8).translate(-HR * 0.98, HEADC - 0.01, 0)),
   ])!;
-  const hair = paint(new THREE.SphereGeometry(0.104, 14, 8, 0, Math.PI * 2, 0, Math.PI * 0.56).scale(0.92, 1.05, 1.03).translate(0, 0.175, -0.012));
-  const cap = mergeGeometries([paint(new THREE.SphereGeometry(0.106, 14, 6, 0, Math.PI * 2, 0, Math.PI / 2).scale(0.93, 0.85, 1).translate(0, 0.19, 0)), paint(new THREE.CylinderGeometry(0.075, 0.075, 0.012, 10, 1, false, -Math.PI / 2, Math.PI).scale(1, 1, 1.25).translate(0, 0.195, 0.07))])!;
-  const pelvis = paint(lathe([[0.001, -0.12], [0.12, -0.11], [0.165, -0.05], [0.16, 0.03], [0.15, 0.06], [0.001, 0.065]]).scale(1, 1, 0.68));
-  const skirt = paint(lathe([[0.15, 0.06], [0.2, -0.12], [0.24, -0.32]], 16).scale(1, 1, 0.75));
-  const sleeve = paint(new THREE.CylinderGeometry(0.058, 0.052, 0.15, 8).translate(0, -0.06, 0));
-  const hand = mergeGeometries([paint(new THREE.BoxGeometry(0.06, 0.09, 0.03).translate(0, -0.045, 0)), paint(new THREE.CapsuleGeometry(0.012, 0.04, 2, 4).rotateZ(0.6).translate(0.035, -0.03, 0.01))])!;
-  const shoe = mergeGeometries([paint(new THREE.CapsuleGeometry(0.045, 0.17, 3, 8).rotateX(Math.PI / 2).scale(1, 0.75, 1).translate(0, 0.035, 0.05)), paint(new THREE.BoxGeometry(0.09, 0.02, 0.26).translate(0, 0.01, 0.05), '#3A3A3A')])!;
+  // visage : grands yeux noirs avec reflet, sourire
+  const fz = (x: number, y: number) => 0.95 * HR * Math.sqrt(Math.max(0, 1 - (x * x) / (HR * HR) - ((y - HEADC) ** 2) / (0.9025 * HR * HR)));
+  const eyes = mergeGeometries([
+    ...[-1, 1].map((sx) => paint(new THREE.SphereGeometry(HR * 0.17, 8, 6).scale(0.8, 1.25, 0.45).translate(sx * HR * 0.36, HEADC + HR * 0.06, fz(HR * 0.36, HEADC + HR * 0.06) - 0.004), '#1F2027')),
+    ...[-1, 1].map((sx) => paint(new THREE.SphereGeometry(HR * 0.055, 5, 4).translate(sx * HR * 0.36 + HR * 0.05, HEADC + HR * 0.14, fz(HR * 0.36, HEADC + HR * 0.14) + 0.008), '#FFFFFF')),
+    paint(new THREE.TorusGeometry(HR * 0.17, HR * 0.036, 3, 8, Math.PI).rotateZ(Math.PI).translate(0, HEADC - HR * 0.3, fz(0, HEADC - HR * 0.3) - 0.003), '#5A2A2A'),
+  ])!;
+  const hair = paint(new THREE.SphereGeometry(HR * 1.06, 18, 8, 0, Math.PI * 2, 0, Math.PI * 0.56).scale(1, 1, 1.02).translate(0, HEADC + 0.012, -0.014));
+  // casquette : calotte haute et visière bien visible
+  const cap = mergeGeometries([paint(new THREE.SphereGeometry(HR * 1.05, 18, 6, 0, Math.PI * 2, 0, Math.PI * 0.4).translate(0, HEADC + HR * 0.06, -0.005)), paint(new THREE.CylinderGeometry(HR * 0.62, HR * 0.62, 0.02, 12, 1, false, -Math.PI / 2, Math.PI).scale(1, 1, 1.25).rotateX(0.18).translate(0, HEADC + HR * 0.42, HR * 0.68))])!;
+  const pelvis = paint(lathe([[0.001, -0.12], [0.13, -0.11], [0.175, -0.05], [0.17, 0.03], [0.16, 0.06], [0.001, 0.065]]).scale(1, 1, 0.74));
+  const skirt = paint(lathe([[0.16, 0.06], [0.21, -0.1], [0.25, -0.24]], 16).scale(1, 1, 0.78));
+  const sleeve = paint(new THREE.CylinderGeometry(0.066, 0.06, 0.13, 8).translate(0, -0.05, 0));
+  // mains rondes (moufles), grosses chaussures arrondies
+  const hand = mergeGeometries([paint(new THREE.SphereGeometry(0.048, 7, 5).scale(0.9, 1, 0.75).translate(0, -0.04, 0)), paint(new THREE.SphereGeometry(0.02, 6, 4).translate(0.04, -0.03, 0.012))])!;
+  const shoe = mergeGeometries([paint(new THREE.CapsuleGeometry(0.058, 0.14, 3, 8).rotateX(Math.PI / 2).scale(1, 0.72, 1).translate(0, 0.04, 0.05)), paint(new THREE.BoxGeometry(0.11, 0.025, 0.25).translate(0, 0.012, 0.05), '#3A3A3A')])!;
   const bag = mergeGeometries([
     paint(new THREE.CylinderGeometry(0.12, 0.105, 0.86, 10).translate(0, 0.43, 0)),
     paint(new THREE.CylinderGeometry(0.125, 0.125, 0.06, 10).translate(0, 0.86, 0), '#2B2B2B'),
     paint(new THREE.TorusGeometry(0.08, 0.012, 4, 8, Math.PI).rotateY(Math.PI / 2).translate(0.12, 0.55, 0), '#2B2B2B'),
     ...[[-0.04, 0.03, '#E2E2E2'], [0.045, 0.02, '#1E1E1E'], [0, -0.05, '#E25B4F'], [0.05, -0.04, '#E2E2E2']].map(([x, z, c]) => paint(new THREE.SphereGeometry(0.035, 6, 4).scale(1, 1.4, 1).translate(x as number, 1.0, z as number), c as string)),
     ...[[-0.04, 0.03], [0.045, 0.02], [0, -0.05], [0.05, -0.04]].map(([x, z]) => paint(new THREE.CylinderGeometry(0.008, 0.008, 0.16, 4).translate(x, 0.92, z), '#9A9A9A')),
-  ])!;
-  const club = mergeGeometries([paint(new THREE.CylinderGeometry(0.008, 0.012, 1.0, 5).translate(0, -0.5, 0), '#B9BCC2'), paint(new THREE.CylinderGeometry(0.014, 0.012, 0.25, 6).translate(0, -0.08, 0), '#1E1E1E'), paint(new THREE.BoxGeometry(0.035, 0.05, 0.11).translate(0, -1.0, 0.035), '#5B5E64')])!;
+  ])!.scale(0.78, 0.78, 0.78);
+  const club = mergeGeometries([paint(new THREE.CylinderGeometry(0.01, 0.014, 1.0, 5).translate(0, -0.5, 0), '#B9BCC2'), paint(new THREE.CylinderGeometry(0.018, 0.015, 0.22, 6).translate(0, -0.08, 0), '#1E1E1E'), paint(new THREE.BoxGeometry(0.05, 0.07, 0.14).translate(0, -1.0, 0.045), '#5B5E64')])!;
   return {
-    pelvis, torso: mergeGeometries([torso, collar])!, head, hair, cap, skirt, sleeveL: sleeve, sleeveR: sleeve, upperL: limb(0.048, 0.04, UPPER), upperR: limb(0.048, 0.04, UPPER), foreL: limb(0.04, 0.032, FORE), foreR: limb(0.04, 0.032, FORE),
-    handL: hand, handR: hand.clone().scale(-1, 1, 1), thighL: limb(0.085, 0.062, THIGH), thighR: limb(0.085, 0.062, THIGH), shinL: limb(0.06, 0.042, SHIN), shinR: limb(0.06, 0.042, SHIN), shoeL: shoe, shoeR: shoe, bag, club,
+    pelvis, torso: mergeGeometries([torso, collar])!, head, eyes, hair, cap, skirt, sleeveL: sleeve, sleeveR: sleeve, upperL: limb(0.056, 0.05, UPPER), upperR: limb(0.056, 0.05, UPPER), foreL: limb(0.05, 0.044, FORE), foreR: limb(0.05, 0.044, FORE),
+    handL: hand, handR: hand.clone().scale(-1, 1, 1), thighL: limb(0.092, 0.075, THIGH), thighR: limb(0.092, 0.075, THIGH), shinL: limb(0.072, 0.058, SHIN), shinR: limb(0.072, 0.058, SHIN), shoeL: shoe, shoeR: shoe, bag, club,
   };
 }
 
@@ -173,7 +193,7 @@ export class PeopleView {
   meshes: Record<Part, THREE.InstancedMesh>;
   private phase = new Map<number, { ph: number; x: number; z: number }>();
   shown: { id: number; x: number; y: number; z: number }[] = [];
-  scale = 1.12;
+  scale = 1.3;
   private c = new THREE.Color();
 
   constructor(shadows: boolean) {
@@ -182,7 +202,7 @@ export class PeopleView {
     this.meshes = {} as Record<Part, THREE.InstancedMesh>;
     for (const k of PARTS) {
       const m = new THREE.InstancedMesh(g[k], mat, MAX);
-      m.count = 0; m.castShadow = shadows && (k === 'torso' || k === 'pelvis' || k === 'thighL' || k === 'thighR' || k === 'shinL' || k === 'shinR' || k === 'head' || k === 'bag');
+      m.count = 0; m.castShadow = shadows && (k === 'torso' || k === 'pelvis' || k === 'thighL' || k === 'thighR' || k === 'shinL' || k === 'shinR' || k === 'head' || k === 'hair' || k === 'bag');
       m.frustumCulled = false;
       m.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
       this.meshes[k] = m;
@@ -224,25 +244,29 @@ export class PeopleView {
       let ph = this.phase.get(a.id);
       if (!ph) { ph = { ph: 0, x: a.x, z: a.z }; this.phase.set(a.id, ph); }
       const moved = Math.hypot(a.x - ph.x, a.z - ph.z);
-      ph.ph += Math.min(moved, 3) * 3.6; ph.x = a.x; ph.z = a.z;
+      ph.ph += Math.min(moved, 3) * 4.4; ph.x = a.x; ph.z = a.z;
       const pose = poseFor(a, time, ph.ph);
       // vue éloignée : les silhouettes sont grossies pour rester lisibles (sauf assis dans une voiturette)
       const k = (lk.height / 1.76) * (a.anim === 'ride' ? 1.12 : this.scale);
-      const y = heightAt(s.world, a.x, a.z) + (a.anim === 'ride' ? (a.kind === 'golfer' ? 0.42 : 0.62) : 0);
+      // dans une voiturette ou sur une tondeuse : assise à la même hauteur qu'avant malgré les jambes plus courtes
+      const y = heightAt(s.world, a.x, a.z) + (a.anim === 'ride' ? (a.kind === 'golfer' ? 0.42 : 0.62) + (0.47 - SIT_HIP) * 1.12 : 0);
       this.shown.push({ id: a.id, x: a.x, y: y + 1, z: a.z });
       B.compose(V.set(a.x, y, a.z), Q.setFromAxisAngle(new THREE.Vector3(0, 1, 0), a.yaw), new THREE.Vector3(k * lk.build, k, k));
       const walking = a.anim === 'walk';
-      const bob = walking ? Math.abs(Math.cos(ph.ph)) * 0.035 : 0;
+      const bob = walking ? Math.abs(Math.cos(ph.ph)) * 0.03 : 0;
       const sitting = pose.sitting;
-      const hipY = (sitting ? 0.47 : 0.91 - (pose.legL > 0.05 && !walking ? 0.03 : 0)) + bob;
+      const hipY = (sitting ? SIT_HIP : HIP - (pose.legL > 0.05 && !walking ? 0.025 : 0)) + bob;
       // bassin et buste
       const pelvis = new THREE.Matrix4().compose(V.set(pose.shift * 0.9, hipY, 0), Q.setFromEuler(E.set(0, pose.pelvis * 0.45, 0)), new THREE.Vector3(1, 1, 1));
       put('pelvis', pelvis, lk.shorts || lk.skirt ? lk.trousers : lk.trousers);
       put('skirt', lk.skirt && !sitting ? pelvis : null, lk.trousers);
-      const torso = new THREE.Matrix4().compose(V.set(pose.shift, hipY + 0.05, 0), Q.setFromEuler(E.set(pose.bend, pose.twist + pose.pelvis * 0.35, -pose.shift * 0.6, 'XYZ')), new THREE.Vector3(lk.female ? 0.92 : 1.02, 1.1, lk.female ? 0.95 : 1.02));
+      // buste : repère sans échelle (la tête n'en hérite pas l'aplatissement), puis échelle du buste seul
+      const torsoRT = new THREE.Matrix4().compose(V.set(pose.shift, hipY + 0.05, 0), Q.setFromEuler(E.set(pose.bend, pose.twist + pose.pelvis * 0.35, -pose.shift * 0.6, 'XYZ')), new THREE.Vector3(1, 1, 1));
+      const torso = torsoRT.clone().multiply(new THREE.Matrix4().makeScale(lk.female ? 0.93 : 1.02, TSY, lk.female ? 0.95 : 1.02));
       put('torso', torso, lk.shirt);
-      const head = new THREE.Matrix4().multiplyMatrices(torso, new THREE.Matrix4().compose(V.set(0, 0.55, 0.012), Q.setFromEuler(E.set(pose.headX, pose.headY, 0, 'YXZ')), new THREE.Vector3(1, 1, 1)));
+      const head = new THREE.Matrix4().multiplyMatrices(torsoRT, new THREE.Matrix4().compose(V.set(0, 0.55 * TSY, 0.012), Q.setFromEuler(E.set(pose.headX, pose.headY, 0, 'YXZ')), new THREE.Vector3(1, 1, 1)));
       put('head', head, lk.skin);
+      put('eyes', head, '#FFFFFF');
       put('cap', lk.cap !== 'none' ? head : null, lk.cap === 'none' ? lk.hair : lk.cap);
       put('hair', head, lk.hair);
       // jambes : pieds au sol, genoux par cinématique inverse
@@ -250,13 +274,13 @@ export class PeopleView {
       for (const side of [1, -1] as const) {
         const hip = new THREE.Vector3(0.095 * side, -0.07, 0).applyMatrix4(pelvis);
         let foot: THREE.Vector3, pole: THREE.Vector3;
-        if (sitting) { foot = new THREE.Vector3(0.12 * side, 0.02, 0.5); pole = new THREE.Vector3(0, 1, 1); }
+        if (sitting) { foot = new THREE.Vector3(0.11 * side, 0.02, 0.36); pole = new THREE.Vector3(0, 1, 1); }
         else if (walking) {
           const p = ph.ph + (side > 0 ? 0 : Math.PI);
-          const sw = Math.sin(p), lift = Math.max(0, Math.cos(p)) * 0.1;
-          foot = new THREE.Vector3(0.1 * side, 0.06 + lift, sw * 0.27); pole = fwdBody;
+          const sw = Math.sin(p), lift = Math.max(0, Math.cos(p)) * 0.08;
+          foot = new THREE.Vector3(0.1 * side, 0.06 + lift, sw * 0.2); pole = fwdBody;
         } else {
-          const stance = pose.club ? (a.anim === 'putt' ? 0.17 : 0.24) : 0.12;
+          const stance = pose.club ? (a.anim === 'putt' ? 0.15 : 0.2) : 0.11;
           foot = new THREE.Vector3(stance * side, 0.06, 0); pole = fwdBody;
           if (side < 0 && pose.heel > 0) { foot.y += pose.heel * 0.06; foot.x += pose.heel * 0.12; }
         }
@@ -267,7 +291,7 @@ export class PeopleView {
         put(side > 0 ? 'shoeL' : 'shoeR', shoe, lk.shoes);
       }
       // bras
-      const shoulder = (side: number) => new THREE.Vector3(0.19 * side, 0.48, 0).applyMatrix4(torso);
+      const shoulder = (side: number) => new THREE.Vector3(0.2 * side, 0.47, 0).applyMatrix4(torso);
       const wrists: THREE.Vector3[] = [];
       let clubM: THREE.Matrix4 | null = null;
       if (pose.club) {
@@ -276,20 +300,20 @@ export class PeopleView {
         const nrm = new THREE.Vector3(1, 0, 0).cross(d0).normalize();
         const dirAt = (th: number) => d0.clone().multiplyScalar(Math.cos(th)).add(nrm.clone().cross(d0).multiplyScalar(Math.sin(th)));
         const th = -pose.armZ;
-        const mid = new THREE.Vector3(pose.shift * 0.5, hipY + 0.55 - pose.bend * 0.2, 0.05 + pose.bend * 0.32);
-        const hands = mid.clone().add(dirAt(th).multiplyScalar(0.58));
+        const mid = new THREE.Vector3(pose.shift * 0.5, hipY + CHEST - pose.bend * 0.16, 0.05 + pose.bend * 0.26);
+        const hands = mid.clone().add(dirAt(th).multiplyScalar(REACH));
         const cd = dirAt(th + pose.cock * 1.5);
-        wrists.push(hands.clone(), hands.clone().add(cd.clone().multiplyScalar(0.07)));
-        clubM = new THREE.Matrix4().compose(hands, new THREE.Quaternion().setFromUnitVectors(DOWN, cd), new THREE.Vector3(1, putt ? 0.8 : 0.92, 1));
+        wrists.push(hands.clone(), hands.clone().add(cd.clone().multiplyScalar(0.06)));
+        clubM = new THREE.Matrix4().compose(hands, new THREE.Quaternion().setFromUnitVectors(DOWN, cd), new THREE.Vector3(1, (putt ? 0.8 : 0.92) * CLUBK, 1));
       } else {
         for (const side of [1, -1]) {
           const sh = shoulder(side);
           const swing = side > 0 ? pose.armLX : pose.armRX;
           const out = 0.08 + pose.armIn * -1 * 0;
           let w: THREE.Vector3;
-          if (a.anim === 'clap') w = new THREE.Vector3(0.03 * side, 1.28, 0.32).applyMatrix4(new THREE.Matrix4().makeTranslation(0, 0, 0)).add(new THREE.Vector3(0, 0, Math.sin(time * 14) * 0.03 * side));
-          else if (sitting || a.anim === 'ride') w = new THREE.Vector3(0.18 * side, hipY + 0.12, 0.32);
-          else w = sh.clone().add(new THREE.Vector3(out * side, -Math.cos(swing) * 0.54, Math.sin(swing) * 0.5));
+          if (a.anim === 'clap') w = new THREE.Vector3(0.03 * side, HIP + CHEST - 0.02, 0.26).add(new THREE.Vector3(0, 0, Math.sin(time * 14) * 0.03 * side));
+          else if (sitting || a.anim === 'ride') w = new THREE.Vector3(0.18 * side, hipY + 0.12, 0.25);
+          else w = sh.clone().add(new THREE.Vector3(out * side, -Math.cos(swing) * 0.4, Math.sin(swing) * 0.37));
           wrists.push(w);
         }
       }
@@ -308,8 +332,8 @@ export class PeopleView {
       put('club', clubM, '#FFFFFF');
       // sac : à l'épaule en marchant, posé à côté pendant le jeu
       if (a.kind === 'golfer' && !sitting && a.anim !== 'ride') {
-        if (pose.bag) put('bag', new THREE.Matrix4().compose(V.set(0.06, 0.7, -0.2), Q.setFromEuler(E.set(-0.38, 0, 0.28)), new THREE.Vector3(1, 1, 1)), lk.bag);
-        else put('bag', new THREE.Matrix4().compose(V.set(-0.55, 0, -1.1), Q.setFromEuler(E.set(0.32, 0.4, 0)), new THREE.Vector3(1, 1, 1)), lk.bag);
+        if (pose.bag) put('bag', new THREE.Matrix4().compose(V.set(0.06, 0.44, -0.22), Q.setFromEuler(E.set(-0.38, 0, 0.28)), new THREE.Vector3(1, 1, 1)), lk.bag);
+        else put('bag', new THREE.Matrix4().compose(V.set(-0.5, 0, -0.95), Q.setFromEuler(E.set(0.32, 0.4, 0)), new THREE.Vector3(1, 1, 1)), lk.bag);
       } else put('bag', null, lk.bag);
       n++;
     }

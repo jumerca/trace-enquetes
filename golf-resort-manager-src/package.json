@@ -1,7 +1,7 @@
 {
   "name": "golf-resort-manager",
   "private": true,
-  "version": "0.9.0",
+  "version": "0.10.0",
   "type": "module",
   "description": "Golf Resort Manager — JLG Creative",
   "scripts": {
@@ -15,6 +15,7 @@
     "build:pages": "npm run build && rm -rf ../golf-resort-manager && cp -r dist ../golf-resort-manager"
   },
   "dependencies": {
+    "@fontsource/fredoka": "^5.2.8",
     "@fontsource/inter": "^5.1.0",
     "@fontsource/outfit": "^5.1.0",
     "react": "18.3.1",

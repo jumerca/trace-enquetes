@@ -1,7 +1,7 @@
-// Rendu stylisé « maquette » : la scène est rendue dans une image intermédiaire, puis une passe plein écran ajoute
-// un contour encré autour des objets et une occlusion ambiante (ombre douce dans les recoins et au pied des objets),
-// toutes deux déduites de la profondeur, puis un étalonnage des couleurs et un vignettage doux. Aucun flou : l'image
-// reste nette.
+// Rendu stylisé « dessin animé » : la scène est rendue dans une image intermédiaire, puis une passe plein écran
+// ajoute un contour encré autour des objets et une occlusion ambiante (ombre douce dans les recoins et au pied des
+// objets), toutes deux déduites de la profondeur, puis un étalonnage aux couleurs vives. Aucun flou : l'image reste
+// nette.
 import * as THREE from 'three';
 
 export interface StyleParams {
@@ -69,21 +69,21 @@ void main(){
     }
     occ = clamp(occ / 8.0 * 1.6, 0.0, 1.0) * uAo;
   }
-  col *= 1.0 - occ * 0.5;
-  col = mix(col, col * vec3(0.30, 0.34, 0.36), e);
+  col *= 1.0 - occ * 0.45;
+  // encre : version sombre et bleutée de la couleur de l'objet (trait de dessin animé, jamais gris neutre)
+  col = mix(col, col * vec3(0.22, 0.25, 0.34), e);
   gl_FragColor = vec4(col, 1.0);
   #include <tonemapping_fragment>
-  // étalonnage « maquette » : verts tirés vers l'émeraude (moins jaunes), ombres légèrement bleutées,
-  // hautes lumières un peu chaudes, vignettage doux
+  // étalonnage « dessin animé » : couleurs franches et saturées, ombres relevées et bleutées (jamais noires),
+  // hautes lumières légèrement chaudes, vignettage très léger
   vec3 g = gl_FragColor.rgb;
   float l = dot(g, vec3(0.2126, 0.7152, 0.0722));
-  float gn = clamp((g.g - max(g.r, g.b)) * 4.0, 0.0, 1.0);
-  g = mix(g, g * vec3(0.84, 0.97, 1.05), gn * 0.85);
-  g = mix(g, g * vec3(0.9, 0.97, 1.07), (1.0 - smoothstep(0.12, 0.5, l)) * 0.7);
-  g *= mix(vec3(1.0), vec3(1.04, 1.0, 0.95), smoothstep(0.55, 0.95, l));
-  gl_FragColor.rgb = mix(vec3(dot(g, vec3(0.2126, 0.7152, 0.0722))), g, 1.04);
+  g = max(mix(vec3(l), g, 1.12), 0.0);
+  g = mix(g, g * vec3(0.9, 0.95, 1.12) + vec3(0.012, 0.016, 0.04), (1.0 - smoothstep(0.03, 0.4, l)) * 0.7);
+  g *= mix(vec3(1.0), vec3(1.03, 1.01, 0.96), smoothstep(0.5, 0.95, l));
+  gl_FragColor.rgb = g;
   vec2 v = vUv - 0.5;
-  gl_FragColor.rgb *= 1.0 - 0.22 * pow(clamp(length(v) * 1.35, 0.0, 1.0), 2.6);
+  gl_FragColor.rgb *= 1.0 - 0.1 * pow(clamp(length(v) * 1.35, 0.0, 1.0), 2.6);
   #include <colorspace_fragment>
 }`,
     });

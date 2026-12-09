@@ -203,13 +203,13 @@ export function GameScreen({ state, onQuit }: { state: GameState; onQuit: () => 
           <div className="t"><b>{s.name}</b><small>{rep.name}</small></div>
         </div>
         <div className="kpis">
-          <div className="kpi"><Icon n="calendar" s={18} /><div><span className="l">{fmtDate(s.time.day)}</span><span className="v num">{fmtTime(s.time.sec)}</span></div></div>
-          <div className="kpi" title={WEATHER_LABEL[c.kind] + (open.open ? '' : ' — ' + open.reason)}><span style={{ fontSize: 18 }}>{WEATHER_ICON[c.kind]}</span><div><span className="l">{WEATHER_LABEL[c.kind]}</span><span className="v num">{c.temp}° · {Math.round(c.wind.speed * 3.6)} km/h</span></div></div>
-          <div className={'kpi' + (s.cash < 0 ? ' neg' : '')}><Icon n="cash" s={18} /><div><span className="l">Trésorerie</span><span className="v num">{fmtEur(s.cash, true)}</span></div></div>
-          <div className="kpi"><Icon n="users" s={18} /><div><span className="l">Visiteurs</span><span className="v num">{visitors} <span style={{ opacity: 0.6, fontWeight: 500 }}>({onCourse} jouent)</span></span></div></div>
-          <div className="kpi"><Icon n="smile" s={18} /><div><span className="l">Satisfaction</span><span className="v num">{Math.round(s.satisfaction)} %</span></div></div>
-          <div className="kpi"><Icon n="star" s={18} c="none" /><div><span className="l">Réputation</span><span className="v num">{Math.round(s.reputation)} / 1000</span></div></div>
-          <div className="kpi"><Icon n="staff" s={18} /><div><span className="l">Salariés</span><span className="v num">{s.staff.length}</span></div></div>
+          <div className="kpi k-time"><Icon n="calendar" s={18} /><div><span className="l">{fmtDate(s.time.day)}</span><span className="v num">{fmtTime(s.time.sec)}</span></div></div>
+          <div className="kpi k-weather" title={WEATHER_LABEL[c.kind] + (open.open ? '' : ' — ' + open.reason)}><span className="ico">{WEATHER_ICON[c.kind]}</span><div><span className="l">{WEATHER_LABEL[c.kind]}</span><span className="v num">{c.temp}° · {Math.round(c.wind.speed * 3.6)} km/h</span></div></div>
+          <div className={'kpi k-cash' + (s.cash < 0 ? ' neg' : '')}><Icon n="cash" s={18} /><div><span className="l">Trésorerie</span><span className="v num">{fmtEur(s.cash, true)}</span></div></div>
+          <div className="kpi k-visit"><Icon n="users" s={18} /><div><span className="l">Visiteurs</span><span className="v num">{visitors} <span style={{ opacity: 0.6, fontWeight: 500 }}>({onCourse} jouent)</span></span></div></div>
+          <div className="kpi k-sat"><Icon n="smile" s={18} /><div><span className="l">Satisfaction</span><span className="v num">{Math.round(s.satisfaction)} %</span></div></div>
+          <div className="kpi k-rep"><Icon n="star" s={18} c="none" /><div><span className="l">Réputation</span><span className="v num">{Math.round(s.reputation)} / 1000</span></div></div>
+          <div className="kpi k-staff"><Icon n="staff" s={18} /><div><span className="l">Salariés</span><span className="v num">{s.staff.length}</span></div></div>
           {prefs.fps && <div className="kpi"><div><span className="l">Images/s · netteté</span><span className="v num">{eng.current?.fps ?? 0} · {eng.current?.resPct ?? 100} %{eng.current?.degrade ? ` · allégé ${eng.current.degrade}` : ''}</span></div></div>}
         </div>
         <div className="speed" role="group" aria-label="Vitesse de simulation">

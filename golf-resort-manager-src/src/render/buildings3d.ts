@@ -12,13 +12,14 @@ import { parkingSpots, practiceBays, terraceSeats, AXES } from '../sim/places';
 export const M = { PLAIN: 0, STONE: 1, TILE: 2, WOOD: 3, METAL: 4, RENDER: 5, SLATE: 6 } as const;
 
 export interface Style { wall: string; wallMat: number; trim: string; roof: string; roofMat: number; roofKind: 'gable' | 'hip'; pitch: number; wood: string; frame: string; shutter: string; overhang: number; quoins: boolean; plinth: string }
+// couleurs « dessin animé » : murs clairs et chauds, toits francs, volets vifs (chaque région garde son caractère)
 export const STYLES: Record<string, Style> = {
-  campagne: { wall: '#E7DFCC', wallMat: M.STONE, trim: '#CFC3A8', roof: '#56606B', roofMat: M.SLATE, roofKind: 'gable', pitch: 0.9, wood: '#7B5A3E', frame: '#F4F1EA', shutter: '#6F8FA0', overhang: 0.45, quoins: true, plinth: '#B8AC94' },
-  correze: { wall: '#B9B2A6', wallMat: M.STONE, trim: '#9C958A', roof: '#474C53', roofMat: M.SLATE, roofKind: 'hip', pitch: 1.05, wood: '#6B4A33', frame: '#EFEBE3', shutter: '#7A3E2E', overhang: 0.4, quoins: true, plinth: '#8F887D' },
-  mediterranee: { wall: '#EECB9C', wallMat: M.RENDER, trim: '#E2BC88', roof: '#C46A43', roofMat: M.TILE, roofKind: 'hip', pitch: 0.42, wood: '#8A6440', frame: '#F6EFE3', shutter: '#4F8C8A', overhang: 0.55, quoins: false, plinth: '#C9A579' },
-  ecosse: { wall: '#ABA79E', wallMat: M.STONE, trim: '#8E8A82', roof: '#474D55', roofMat: M.SLATE, roofKind: 'gable', pitch: 1.0, wood: '#5A4636', frame: '#F7F7F2', shutter: '#2F3B46', overhang: 0.28, quoins: true, plinth: '#7E7A73' },
-  alpes: { wall: '#A9A398', wallMat: M.STONE, trim: '#8A5A35', roof: '#544036', roofMat: M.TILE, roofKind: 'gable', pitch: 0.55, wood: '#8A5A35', frame: '#E9DFC8', shutter: '#3E5A3A', overhang: 1.3, quoins: false, plinth: '#8A857B' },
-  floride: { wall: '#F4F1E8', wallMat: M.RENDER, trim: '#E4DFD2', roof: '#4E8F8C', roofMat: M.METAL, roofKind: 'hip', pitch: 0.4, wood: '#C9B79A', frame: '#FFFFFF', shutter: '#3F7E9B', overhang: 0.9, quoins: false, plinth: '#D9D3C4' },
+  campagne: { wall: '#FFF4E2', wallMat: M.STONE, trim: '#EFDCBB', roof: '#D9583E', roofMat: M.TILE, roofKind: 'gable', pitch: 0.9, wood: '#9A6440', frame: '#FFFFFF', shutter: '#4FA6DB', overhang: 0.45, quoins: true, plinth: '#E0CDAA' },
+  correze: { wall: '#F3E9D6', wallMat: M.STONE, trim: '#E0D2B8', roof: '#566C96', roofMat: M.SLATE, roofKind: 'hip', pitch: 1.05, wood: '#8A5A3A', frame: '#FFFFFF', shutter: '#D9553F', overhang: 0.4, quoins: true, plinth: '#D2C3A6' },
+  mediterranee: { wall: '#FFE6BF', wallMat: M.RENDER, trim: '#F6D19C', roof: '#EC7A48', roofMat: M.TILE, roofKind: 'hip', pitch: 0.42, wood: '#A0703F', frame: '#FFFFFF', shutter: '#33B5AE', overhang: 0.55, quoins: false, plinth: '#E8C590' },
+  ecosse: { wall: '#F2EEE6', wallMat: M.STONE, trim: '#DCD6CC', roof: '#4F6B95', roofMat: M.SLATE, roofKind: 'gable', pitch: 1.0, wood: '#7A5A40', frame: '#FFFFFF', shutter: '#2F78B5', overhang: 0.28, quoins: true, plinth: '#C9C2B6' },
+  alpes: { wall: '#F7F0E3', wallMat: M.STONE, trim: '#B0703F', roof: '#B35A3A', roofMat: M.TILE, roofKind: 'gable', pitch: 0.55, wood: '#B0703F', frame: '#FFF6E2', shutter: '#4FA34A', overhang: 1.3, quoins: false, plinth: '#C9C0B0' },
+  floride: { wall: '#FFFFFF', wallMat: M.RENDER, trim: '#EAF4F4', roof: '#35B8C8', roofMat: M.METAL, roofKind: 'hip', pitch: 0.4, wood: '#E0C89E', frame: '#FFFFFF', shutter: '#FF8A5C', overhang: 0.9, quoins: false, plinth: '#E6E0D2' },
 };
 
 class Builder {
@@ -233,7 +234,7 @@ export function buildingModel(b: Building, styleId: string, s?: GameState): { so
       for (const sz of [-1, 1]) B.box(w, 0.15, 0.25, '#C9C5BC', M.STONE, 0, 0, sz * (d / 2));
       for (const sx of [-1, 1]) B.box(0.25, 0.15, d, '#C9C5BC', M.STONE, sx * (w / 2), 0, 0);
       B.box(w - 8, 0.2, 1.6, '#8E8A7E', M.STONE, 0, 0, 0);
-      for (let k = 0; k < 6; k++) B.push(new THREE.IcosahedronGeometry(0.6, 1), '#4E7F34', M.PLAIN, new THREE.Matrix4().makeTranslation(-w / 2 + 5 + (k * (w - 10)) / 5, 0.6, 0));
+      for (let k = 0; k < 6; k++) B.push(new THREE.IcosahedronGeometry(0.6, 1), '#4E9E3A', M.PLAIN, new THREE.Matrix4().makeTranslation(-w / 2 + 5 + (k * (w - 10)) / 5, 0.6, 0));
       for (const [x, z] of [[-w / 2 + 1, -d / 2 + 1], [w / 2 - 1, -d / 2 + 1], [-w / 2 + 1, d / 2 - 1], [w / 2 - 1, d / 2 - 1], [0, -d / 2 + 1], [0, d / 2 - 1]]) {
         B.cyl(0.07, 5, '#3A3F44', M.METAL, x, 0, z, 6); B.box(1.0, 0.12, 0.3, '#3A3F44', M.METAL, x + 0.4, 5, z);
       }
@@ -409,20 +410,21 @@ function practice(B: Builder, b: Building, S: Style, s?: GameState) {
 function barn(B: Builder, b: Building, S: Style) {
   const w = b.w, d = b.d, L = b.level;
   const H = L === 2 ? 6.0 : 5.0;
-  const clad = L === 2 ? '#8E9C94' : '#7E8C78';
-  B.box(w + 0.2, 0.4, d + 0.2, '#B7B2A8', M.STONE, 0, 0, 0);
+  // grange de dessin animé : bardage rouge (bleu pour le grand modèle), toit gris bleuté, portes claires
+  const clad = L === 2 ? '#4F8FC9' : '#D2553F';
+  B.box(w + 0.2, 0.4, d + 0.2, '#D8CDB8', M.STONE, 0, 0, 0);
   B.box(w, H, d, clad, M.METAL, 0, 0.4, 0);
-  B.roof(w, d, 0, H + 0.4, 0, 'gable', 0.28, 0.45, '#5E6A66', M.METAL, [clad, M.METAL]);
+  B.roof(w, d, 0, H + 0.4, 0, 'gable', 0.28, 0.45, '#6E7F99', M.METAL, [clad, M.METAL]);
   for (let k = 0; k < (L === 2 ? 3 : 2); k++) {
     const x = -w / 2 + 3.6 + k * 5.2;
-    B.box(4.2, 4.2, 0.12, '#4A5250', M.METAL, x, 0.4, d / 2 + 0.02);
-    B.box(4.5, 0.25, 0.22, '#3A3F3E', M.METAL, x, 4.6, d / 2 + 0.06);
+    B.box(4.2, 4.2, 0.12, '#F1ECE0', M.METAL, x, 0.4, d / 2 + 0.02);
+    B.box(4.5, 0.25, 0.22, '#FFFFFF', M.PLAIN, x, 4.6, d / 2 + 0.06);
   }
-  B.door(0.9, 2.1, w / 2 - 1.4, d / 2, 0, '#3A4A44');
+  B.door(0.9, 2.1, w / 2 - 1.4, d / 2, 0, '#8E3A2E');
   for (let k = 0; k < 4; k++) B.glassPane(1.0, 0.5, -w / 2 + 2.5 + k * (w - 5) / 3, H - 0.8, -d / 2 - 0.02, Math.PI);
   // appentis, cuve, aires de stockage
   B.box(4, 3, d * 0.6, clad, M.METAL, -w / 2 - 2, 0, 0);
-  B.box(4.4, 0.12, d * 0.6 + 0.6, '#5E6A66', M.METAL, -w / 2 - 2, 3.05, 0, 0, 0);
+  B.box(4.4, 0.12, d * 0.6 + 0.6, '#6E7F99', M.METAL, -w / 2 - 2, 3.05, 0, 0, 0);
   B.push(new THREE.CylinderGeometry(0.9, 0.9, 3, 12).rotateZ(Math.PI / 2), '#D8D3C4', M.METAL, new THREE.Matrix4().makeTranslation(w / 2 + 2.2, 1.3, -d / 4));
   for (const sx of [-1, 1]) B.box(0.3, 0.9, 1.2, '#7A7A72', M.METAL, w / 2 + 2.2 + sx * 1.1, 0, -d / 4);
   for (const [i, c] of [[0, '#E6D7A6'], [1, '#6B5236'], [2, '#9A9A92']] as [number, string][]) {

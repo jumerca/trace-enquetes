@@ -1,4 +1,6 @@
 import { createRoot } from 'react-dom/client';
+import '@fontsource/fredoka/latin-500.css';
+import '@fontsource/fredoka/latin-600.css';
 import '@fontsource/outfit/300.css';
 import '@fontsource/outfit/500.css';
 import '@fontsource/outfit/700.css';
