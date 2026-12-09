@@ -129,7 +129,7 @@ function freeSpot(s: GameState): { p: P2; yaw: number; idx: number } | null {
   return null;
 }
 
-const CAR_COLORS = ['#E8E8E4', '#1E1E22', '#7A8288', '#2D4E7E', '#9B2B2B', '#3D6B4F', '#C9C2B2', '#5C3B2E', '#D8A73A', '#2B6C8E'];
+const CAR_COLORS = ['#F4F4F0', '#F05A4F', '#3D8EE0', '#F7C531', '#35B8A8', '#FF8A3D', '#7BC043', '#9B6FD6', '#3A4660', '#E86FA0'];
 
 export function spawnGroup(s: GameState, group: number[]) {
   const { r, done } = rng(s);

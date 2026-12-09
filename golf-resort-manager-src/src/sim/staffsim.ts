@@ -143,7 +143,7 @@ function machine(s: GameState, kind: Vehicle['kind']): Vehicle | null {
   let free = fleet.find((v) => v.state === 'parked' && v.driver === undefined && (v.wear ?? 100) > 12);
   if (!free && fleet.length < cap) {
     const p = kind === 'picker' ? toWorld(barn, barn.w / 2 + 4, 2) : vehicleBay(barn, fleet.length);
-    free = { id: nextId(s), kind, x: p[0], z: p[1], yaw: (barn.rot * Math.PI) / 2, color: kind === 'picker' ? '#D4AF65' : '#C8352B', path: null, pathI: 0, speed: MOWER, state: 'parked', wear: 100 };
+    free = { id: nextId(s), kind, x: p[0], z: p[1], yaw: (barn.rot * Math.PI) / 2, color: kind === 'picker' ? '#F2B53A' : '#E8433A', path: null, pathI: 0, speed: MOWER, state: 'parked', wear: 100 };
     s.vehicles.push(free);
   }
   return free ?? null;

@@ -26,6 +26,9 @@ if (q.get('hole')) { const h = s.holes[Number(q.get('hole')) - 1]; fx = String((
 if (q.get('focuscart')) { const v = s.vehicles.find((x) => x.kind === 'cart' && x.flight !== undefined); if (v) { fx = String(v.x); fz = String(v.z); } }
 if (q.get('veh')) { const v = s.vehicles.filter((x) => x.kind === q.get('veh'))[Number(q.get('vi') ?? 0)]; if (v) { fx = String(v.x); fz = String(v.z); } }
 if (q.get('water')) { const w = s.world; let bi = -1, bd = -1; for (let k = 0; k < w.water.length; k++) if (w.water[k] !== -9999) { const i = k % 384, j = (k / 384) | 0; let c = 0; for (let b = -3; b <= 3; b++) for (let a = -3; a <= 3; a++) { const kk = (j + b) * 384 + i + a; if (kk >= 0 && kk < w.water.length && w.water[kk] !== -9999) c++; } if (c > bd) { bd = c; bi = k; } } if (bi >= 0) { fx = String((bi % 384) * 4 + 2); fz = String(((bi / 384) | 0) * 4 + 2); } }
+// ?crowd=1 : centre sur l'endroit le plus fréquenté (contrôle visuel d'un groupe de personnages)
+if (q.get('crowd')) { let best = -1; for (const a of s.agents) { if (a.anim === 'hidden') continue; const c = s.agents.filter((b) => b.anim !== 'hidden' && Math.hypot(b.x - a.x, b.z - a.z) < 12).length; if (c > best) { best = c; fx = String(a.x); fz = String(a.z); } } }
+if (q.get('ride')) { const a = s.agents.find((x) => x.anim === 'ride' && x.kind === q.get('ride')) ?? s.agents.find((x) => x.anim === 'ride'); if (a) { fx = String(a.x); fz = String(a.z); } else console.warn('aucun passager'); }
 if (q.get('golfer')) { const a = s.agents.find((x) => x.state === 'play'); if (a) { fx = String(a.x); fz = String(a.z); } }
 const hub = s.buildings.find((b) => b.type === (q.get('b') ?? 'clubhouse')) ?? s.buildings[0];
 r.goal.target.set(fx ? Number(fx) : hub.x, 0, fz ? Number(fz) : hub.z);
@@ -48,6 +51,30 @@ if (pose) {
   s.flights = [];
   r.goal.target.set(a.x, 0, a.z + 0.6); r.goal.dist = Number(q.get('d') ?? 6.5); r.goal.pitch = Number(q.get('p') ?? 0.3); r.goal.yaw = Number(q.get('y') ?? 0);
   Object.assign(r, { target: r.goal.target.clone(), dist: r.goal.dist, pitch: r.goal.pitch, yaw: r.goal.yaw });
+}
+// ?lineup=1 : personnages variés alignés face à la caméra (golfeurs, golfeuses, personnel)
+if (q.get('lineup')) {
+  const h = s.holes[0], x0 = (h.tee[0] + h.green[0]) / 2, z0 = (h.tee[1] + h.green[1]) / 2;
+  const gs = s.agents.filter((x) => x.kind === 'golfer');
+  const pick = [...gs.filter((_, i) => i % 2 === 0).slice(0, 3), ...s.agents.filter((x) => x.kind === 'staff').slice(0, 3), ...gs.filter((_, i) => i % 2 === 1).slice(0, 3)].slice(0, Number(q.get('lineup')) > 1 ? Number(q.get('lineup')) : 7);
+  pick.forEach((a, i) => { a.x = x0 + (i - (pick.length - 1) / 2) * 1.5; a.z = z0; a.yaw = 0; a.anim = 'idle' as never; a.state = 'frozen' as never; a.vehicle = undefined; });
+  s.agents = pick; s.flights = [];
+  r.goal.target.set(x0, 0, z0 + 0.4); r.goal.dist = Number(q.get('d') ?? 9); r.goal.pitch = Number(q.get('p') ?? 0.22); r.goal.yaw = Number(q.get('y') ?? 0);
+  Object.assign(r, { target: r.goal.target.clone(), dist: r.goal.dist, pitch: r.goal.pitch, yaw: r.goal.yaw });
+}
+// ?seat=1 (avec &carts=1) : deux golfeurs assis dans une voiturette et un jardinier sur une tondeuse, côte à côte
+if (q.get('seat')) {
+  const c = s.vehicles.find((v) => v.kind === 'cart'), mw = s.vehicles.find((v) => v.kind === 'mower');
+  const gs = s.agents.filter((x) => x.kind === 'golfer').slice(0, 2), st = s.agents.find((x) => x.kind === 'staff');
+  if (c) {
+    const h1 = s.holes[0]; c.x = (h1.tee[0] + h1.green[0]) / 2; c.z = (h1.tee[1] + h1.green[1]) / 2;
+    c.yaw = 0; c.path = null; c.state = 'parked';
+    gs.forEach((m, i) => { const side = i % 2 ? -0.42 : 0.42; m.x = c.x + side; m.z = c.z - 0.1; m.yaw = 0; m.anim = 'ride'; m.state = 'frozen' as never; m.vehicle = c.id; });
+    if (mw && st) { mw.x = c.x + 3.2; mw.z = c.z; mw.yaw = 0; mw.path = null; mw.state = 'parked'; st.x = mw.x; st.z = mw.z; st.yaw = 0; st.anim = 'ride'; st.state = 'frozen' as never; st.vehicle = mw.id; }
+    s.agents = [...gs, ...(st ? [st] : [])]; s.flights = [];
+    r.goal.target.set(c.x + 1.5, 0, c.z); r.goal.dist = Number(q.get('d') ?? 8); r.goal.pitch = Number(q.get('p') ?? 0.3); r.goal.yaw = Number(q.get('y') ?? 0.5);
+    Object.assign(r, { target: r.goal.target.clone(), dist: r.goal.dist, pitch: r.goal.pitch, yaw: r.goal.yaw });
+  }
 }
 const live = q.get('live') === '1';
 function loop() { if (live) step(s, 1 / 60 * 4);

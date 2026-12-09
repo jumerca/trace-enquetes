@@ -19,6 +19,7 @@ import { ToolBar, Tool, applyTool, toolGhost } from './tools';
 import { TvOverlay } from './TvOverlay';
 import { Tutorial } from './Tutorial';
 import { NO_WATER, N, CELL } from '../sim/world';
+import { Logo } from './Logo';
 
 export interface Ctx {
   s: GameState; eng: Engine | null; refresh: () => void; toast: (t: string, k?: string) => void;
@@ -247,7 +248,7 @@ export function GameScreen({ state, onQuit }: { state: GameState; onQuit: () => 
       <Minimap ctx={ctx} />
       <div className="toasts">{toasts.map((t) => <div key={t.id} className={'toast ' + t.k}>{t.t}</div>)}</div>
       <div className="version">GOLF RESORT MANAGER · JLG CREATIVE · V{__APP_VERSION__}</div>
-      {loading && <div className="loading"><img src="./icons/logo-dark.svg" alt="" /><div className="bar2"><i style={{ width: '70%' }} /></div>PRÉPARATION DU DOMAINE</div>}
+      {loading && <div className="loading"><Logo small /><div className="bar2"><i style={{ width: '70%' }} /></div>PRÉPARATION DU DOMAINE</div>}
       {busy && <div className="toasts" style={{ top: 70 }}><div className="toast" style={{ display: 'block' }}><b>{busy}… {Math.round(progress * 100)} %</b><div className="bar" style={{ marginTop: 6 }}><i style={{ width: `${progress * 100}%` }} /></div><div className="small" style={{ opacity: 0.75, marginTop: 4 }}>Chaque coup est réellement joué, en arrière-plan.</div></div></div>}
       {prefs.tutorial && !loading && <Tutorial onDone={() => setPrefs({ ...prefs, tutorial: false })} />}
       {s.gameOver && (

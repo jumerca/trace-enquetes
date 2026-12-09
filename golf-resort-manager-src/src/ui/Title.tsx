@@ -7,6 +7,7 @@ import { Engine } from '../render/engine';
 import { newGame } from '../sim/state';
 import { step } from '../sim/tick';
 import { loadPrefs, resolveQuality } from './settings';
+import { Logo } from './Logo';
 
 export function Title({ onNew, onLoad, onContinue }: { onNew: () => void; onLoad: () => void; onContinue: (s: GameState) => void }) {
   const cv = useRef<HTMLCanvasElement>(null);
@@ -59,7 +60,7 @@ export function Title({ onNew, onLoad, onContinue }: { onNew: () => void; onLoad
       <canvas ref={cv} className={on ? 'on' : ''} />
       <div className="veil" />
       <div className="center">
-        <img className="logo" src="./icons/logo-dark.svg" alt="Golf Resort Manager — A JLG Creative Game" />
+        <Logo />
         <div className="menu">
           {last && <button className="btn gold" onClick={cont}>Continuer · {last.name} <span className="small" style={{ opacity: 0.7 }}>({fmtDate(last.day)})</span></button>}
           <button className="btn" onClick={onNew}>Nouvelle partie</button>
