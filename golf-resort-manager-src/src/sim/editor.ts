@@ -6,7 +6,7 @@ import { envById, TREE_KINDS, TreeSpecies } from '../data/environments';
 import type { GameState, Building } from './state';
 import { addBuilding, msg, courseHoles, nextId } from './state';
 import { Surf } from './surfaces';
-import { World, N, CELL, SN, SCELL, PN, PARCEL, NO_WATER, heightAt, ownedAt, paintCircle, sculpt, rebuildOcc, hIdx, inWorld } from './world';
+import { World, N, CELL, SN, SCELL, PN, PARCEL, NO_WATER, heightAt, ownedAt, paintCircle, sculpt, rebuildOcc, hIdx, inWorld, clearTreesAround, treeClearance, levelPad, footprintGap } from './world';
 import { spend, earn, fmtEur } from './economy';
 import { clearTrees, paintHole, paintPath, Hole, P2, newCondition, holeLength, autoPar, paintBlob } from './course';
 import { door } from './places';
@@ -30,6 +30,9 @@ export function canPlace(s: GameState, type: BuildingType, x: number, z: number,
   const L = def.levels[0];
   const [hw, hd] = rot % 2 ? [L.d / 2, L.w / 2] : [L.w / 2, L.d / 2];
   const w = s.world;
+  // le parking et le putting se traversent à pied mais restent occupés : on ne bâtit pas dessus
+  const over = s.buildings.find((b) => b.id !== ignore && footprintGap(b, { x, z, w: L.w, d: L.d, rot }) < 1.5);
+  if (over) return { ok: false, reason: `Trop près d'un autre bâtiment (${BUILDINGS[over.type].name.toLowerCase()})` };
   let hmin = Infinity, hmax = -Infinity;
   for (let dz = -hd; dz <= hd + 0.01; dz += 2) for (let dx = -hw; dx <= hw + 0.01; dx += 2) {
     const px = x + dx, pz = z + dz;
@@ -48,6 +51,18 @@ export function canPlace(s: GameState, type: BuildingType, x: number, z: number,
   return { ok: true, reason: `${fmtEur(L.cost)}` };
 }
 
+/** terrasse le sol d'un bâtiment (cercle adouci puis plateforme plane) sans déniveler ceux d'à côté */
+function terrace(s: GameState, b: { id?: number; x: number; z: number; w: number; d: number; rot: number }, margin: number) {
+  const w = s.world;
+  const near = s.buildings.filter((o) => o.id !== b.id && footprintGap(o, b) < 40).map((o) => [o, heightAt(w, o.x, o.z)] as const);
+  // presque collé à un autre : même hauteur que lui, les deux partagent les mêmes mailles de terrain
+  const next = near.filter(([o]) => footprintGap(o, b) < 12).sort((p, q) => footprintGap(p[0], b) - footprintGap(q[0], b))[0];
+  const h = next ? next[1] : heightAt(w, b.x, b.z);
+  sculpt(w, b.x, b.z, Math.hypot(b.w, b.d) / 2 + margin, 'flatten', 1, h);
+  levelPad(w, b, 8, h);
+  for (const [o, ho] of near) levelPad(w, o, 0.01, ho);
+}
+
 export function placeBuilding(s: GameState, type: BuildingType, x: number, z: number, rot: number): string | null {
   const c = canPlace(s, type, x, z, rot);
   if (!c.ok) return c.reason;
@@ -55,8 +70,7 @@ export function placeBuilding(s: GameState, type: BuildingType, x: number, z: nu
   const w = s.world;
   const r = Math.hypot(L.w, L.d) / 2;
   // terrassement : plateforme à la hauteur moyenne, arbres abattus
-  const h = heightAt(w, x, z);
-  sculpt(w, x, z, r + 3, 'flatten', 1, h);
+  terrace(s, { x, z, w: L.w, d: L.d, rot }, 3);
   clearTrees(w, x, z, r + 2);
   if (type === 'parking') for (let dz = -L.d / 2; dz <= L.d / 2; dz += 2) for (let dx = -L.w / 2; dx <= L.w / 2; dx += 2) paintCircle(w, x + (rot % 2 ? dz : dx), z + (rot % 2 ? dx : dz), 1.5, Surf.Parking, { keep: [Surf.Water] });
   if (type === 'putting') paintBlob(w, x, z, Math.min(L.w, L.d) / 2 - 1, Surf.Green, s.buildings.length + 3, [Surf.Water, Surf.Road]);
@@ -64,7 +78,7 @@ export function placeBuilding(s: GameState, type: BuildingType, x: number, z: nu
   const b = addBuilding(s, type, x, z, rot);
   // chemin d'accès depuis le club-house
   const ch = s.buildings.find((q) => q.type === 'clubhouse');
-  if (ch && b.type !== 'clubhouse' && !b.walkable && type !== 'solar' && type !== 'reservoir') paintPath(w, door(ch), door(b));
+  if (ch && b.type !== 'clubhouse' && !b.walkable && type !== 'solar' && type !== 'reservoir') { paintPath(w, door(ch), door(b)); for (const o of s.buildings) if (Math.hypot(o.x - x, o.z - z) < 150) levelPad(w, o, 0.01); }
   msg(s, 'info', `${def.name} construit${type === 'brasserie' || type === 'parking' || type === 'practice' ? '' : ''} (${fmtEur(L.cost)}).`);
   return null;
 }
@@ -86,10 +100,12 @@ export function upgradeBuilding(s: GameState, id: number): string | null {
     const o = s.world.occ[Math.floor(pz / CELL) * N + Math.floor(px / CELL)];
     if (!ownedAt(s.world, px, pz) || (o >= 0 && o !== b.id) || s.world.water[Math.floor(pz / CELL) * N + Math.floor(px / CELL)] !== NO_WATER) { b.w = old.w; b.d = old.d; return 'Pas assez de place pour agrandir ce bâtiment'; }
   }
+  if (s.buildings.some((o) => o.id !== b.id && footprintGap(o, b) <= 0)) { b.w = old.w; b.d = old.d; return 'Pas assez de place pour agrandir ce bâtiment'; }
   pay(s, 'construction', L.cost);
   b.level++; b.condition = 100;
-  sculpt(s.world, b.x, b.z, Math.hypot(b.w, b.d) / 2 + 2, 'flatten', 1, heightAt(s.world, b.x, b.z));
+  terrace(s, b, 2);
   clearTrees(s.world, b.x, b.z, Math.hypot(b.w, b.d) / 2 + 2);
+  clearTreesAround(s.world, b, 1);
   if (b.type === 'parking') for (let dz = -b.d / 2; dz <= b.d / 2; dz += 2) for (let dx = -b.w / 2; dx <= b.w / 2; dx += 2) paintCircle(s.world, b.x + (b.rot % 2 ? dz : dx), b.z + (b.rot % 2 ? dx : dz), 1.5, Surf.Parking, { keep: [Surf.Water] });
   rebuildOcc(s.world, s.buildings);
   msg(s, 'good', `${def.name} amélioré : ${L.label}.`);
@@ -220,6 +236,7 @@ export function treeBrush(s: GameState, mode: 'plant' | 'remove', x: number, z: 
       const sf = w.surf[(j * 2 + 1) * SN + i * 2 + 1];
       if (sf === Surf.Green || sf === Surf.Tee || sf === Surf.Fairway || sf === Surf.Bunker || sf === Surf.Road || sf === Surf.Parking || sf === Surf.Path) continue;
       if (((i * 31 + j * 17) % 3) !== 0) continue; // espacement naturel
+      if (s.buildings.some((b) => treeClearance(b, idx, i, j) < 0.5)) continue; // le feuillage n'entre pas dans un bâtiment
       if (!canPay(s, TREE_COST * (n + 1))) break;
       w.trees[k] = idx; n++;
     }

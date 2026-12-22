@@ -1,7 +1,7 @@
 // Implantation automatique du domaine de départ : club-house, parking, practice et parcours de 9 trous.
 import { Rng } from '../core/rng';
 import { Surf } from './surfaces';
-import { World, ownedAt, waterAt, heightAt, NO_WATER, inWorld, sculpt, paintCircle } from './world';
+import { World, ownedAt, waterAt, heightAt, NO_WATER, inWorld, sculpt, paintCircle, submerged, reopenWater } from './world';
 import { slope, RoadInfo } from './terrain';
 import { plantParkland, layPaths } from './course';
 import { Hole, P2, paintHole, paintPath, polyLen, pointAlong, newCondition, dist, clearTrees, paintBlob, autoPar } from './course';
@@ -174,7 +174,7 @@ export function layoutDomain(w: World, road: RoadInfo, seed: number): Layout {
   const rng = new Rng(seed ^ 0x5bd1e995);
   const hub: P2 = road.hub;
   // aplanit la plateforme du club-house et du parking
-  const hh = heightAt(w, hub[0], hub[1]);
+  const hh = heightAt(w, hub[0], hub[1]), wet = submerged(w);
   sculpt(w, hub[0], hub[1] - 6, 46, 'flatten', 1, hh);
   sculpt(w, hub[0], hub[1] - 6, 62, 'smooth', 0.8);
   clearTrees(w, hub[0], hub[1] - 10, 60);
@@ -209,7 +209,15 @@ export function layoutDomain(w: World, road: RoadInfo, seed: number): Layout {
   const axes: P2[] = [[0, 1], [1, 0], [0, -1], [-1, 0]];
   practice.dir = axes[practice.rot];
   // putting green : premier emplacement au sec, à l'écart du bâtiment du practice et de son aire
-  for (const [dx, dz] of [[34, -30], [-34, -30], [34, -50], [-34, -50], [12, -56], [-12, -56]]) {
+  const spots: P2[] = [[34, -30], [-34, -30], [34, -50], [-34, -50], [12, -56], [-12, -56]];
+  // puis, si rien ne convient, tout autour du club-house, sans toucher ni le bâtiment, ni le parking, ni la route d'accès
+  for (let r = 36; r <= 66; r += 6) for (let a = 0; a < 6.28; a += 0.26) {
+    const dx = Math.cos(a) * r, dz = Math.sin(a) * r - 8;
+    if ((Math.abs(dx) < 33 && Math.abs(dz + 22) < 28) || (Math.abs(dx) < 42 && Math.abs(dz - 14) < 28)) continue;
+    if (road.access.some((q) => Math.hypot(q[0] - hub[0] - dx, q[1] - hub[1] - dz) < 22)) continue;
+    spots.push([dx, dz]);
+  }
+  for (const [dx, dz] of spots) {
     const p: P2 = [hub[0] + dx, hub[1] + dz], ax = practice.dir, u = Math.max(0, (p[0] - practice.x) * ax[0] + (p[1] - practice.z) * ax[1]);
     if (!dry(w, p, 16) || !okGround(w, p, 14) || Math.hypot(p[0] - practice.x, p[1] - practice.z) < 33 || Math.hypot(p[0] - practice.x - ax[0] * u, p[1] - practice.z - ax[1] * u) < 40) continue;
     putting[0] = p[0]; putting[1] = p[1]; break;
@@ -266,6 +274,7 @@ export function layoutDomain(w: World, road: RoadInfo, seed: number): Layout {
   sculpt(w, barn.x, barn.z, 18, 'flatten', 1, heightAt(w, barn.x, barn.z));
   clearTrees(w, barn.x, barn.z, 16);
   paintPath(w, [hub[0], hub[1] - 10], [barn.x, barn.z]);
+  reopenWater(w, wet);
   return { holes, clubhouse, parking, practice, putting, barn };
 }
 

@@ -5,7 +5,7 @@ import type { GameState } from './state';
 import { msg, nextId, courseHoles } from './state';
 import { Hole, P2, route, polyLen, pointAlong, paintHole, layPaths, holeLength, newCondition, plantParkland } from './course';
 import { tryLayout, okGround, dry, Seg, pinFor } from './coursegen';
-import { PN, PARCEL, CELL, World } from './world';
+import { PN, PARCEL, CELL, World, clearTreesAround } from './world';
 import { AXES, findB, door } from './places';
 import { parcelPrice } from './editor';
 import { spend, fmtEur } from './economy';
@@ -104,6 +104,7 @@ export function applyExpansion(s: GameState, plan: ExpansionPlan): string | null
   const hubDoor: P2 = ch ? door(ch) : s.road.hub;
   layPaths(w, added, hubDoor, hubDoor);
   plantParkland(w, added, s.seed + s.time.day);
+  for (const b of s.buildings) clearTreesAround(w, b, 1);
   if (s.mode !== 'sandbox') { spend(s, 'land', plan.landCost); spend(s, 'construction', plan.buildCost); }
   s.rating = undefined;
   msg(s, 'good', `Le parcours passe à ${c.holes.length} trous (${plan.length} m de plus, par ${plan.par}). Pensez à renforcer l'équipe de greenkeepers.`);

@@ -3,7 +3,7 @@
 import { fnv1a } from '../core/rng';
 import type { GameState } from '../sim/state';
 import { SCHEMA } from '../sim/state';
-import { createWorld, rebuildOcc } from '../sim/world';
+import { createWorld, rebuildOcc, clearTreesAround, levelPad, padBump } from '../sim/world';
 import { migrate } from './migrate';
 
 const DB = 'golf-resort-manager';
@@ -57,6 +57,8 @@ export function deserialize(json: string): GameState {
   w.rev = { surf: 1, height: 1, trees: 1, water: 1, owned: 1 };
   const s = { ...m, world: w } as GameState;
   rebuildOcc(s.world, s.buildings);
+  // parties d'avant la 0.12.3 : des arbres pouvaient pousser dans les bâtiments et le sol bosselé cachait les lignes du parking
+  for (const b of s.buildings) { clearTreesAround(s.world, b, 0); if (padBump(s.world, b) > 0.25) levelPad(s.world, b); }
   return s;
 }
 

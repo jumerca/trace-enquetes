@@ -106,7 +106,7 @@ function trunkGeo(sp: TreeSpecies, lod: Lod): THREE.BufferGeometry {
 }
 
 /** houppier normalisé (hauteur d'arbre 1) */
-function crownGeo(sp: TreeSpecies, lod: Lod): THREE.BufferGeometry {
+export function crownGeo(sp: TreeSpecies, lod: Lod): THREE.BufferGeometry {
   const pick = (all: Puff[], few: number) => (lod < 1 ? all.slice(0, few) : all);
   switch (sp) {
     case 'oak': return crownOf(pick([[0.26, 0, 0.7, 0, 1, 0.92, 1, 2], [0.2, 0.19, 0.57, 0.07, 1, 0.92, 1, 3], [0.2, -0.17, 0.58, -0.1, 1, 0.92, 1, 4], [0.19, -0.06, 0.56, 0.19, 1, 0.9, 1, 6], [0.18, 0.07, 0.58, -0.19, 1, 0.9, 1, 5]], 3), lod, 0.26);

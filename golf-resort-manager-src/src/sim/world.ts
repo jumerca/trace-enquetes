@@ -90,6 +90,32 @@ export function treePos(i: number, j: number): [number, number] {
   return [(i + 0.2 + ((k & 1023) / 1023) * 0.6) * CELL, (j + 0.2 + (((k >> 10) & 1023) / 1023) * 0.6) * CELL];
 }
 
+/** rayon du feuillage rapporté à la hauteur, par espèce (mesuré sur les modèles 3D, vérifié par tests/trees.test.ts) */
+export const TREE_REACH = [0, 0.41, 0.385, 0.215, 0.355, 0.275, 0.11, 0.475, 0.485, 0.83];
+/** plus grande largeur possible du feuillage d'un arbre (m) */
+export const treeReach = (species: number, i: number, j: number) => treeHeight(species, i, j) * (TREE_REACH[species] ?? 0.4) * 1.2;
+
+interface Footprint { x: number; z: number; w: number; d: number; rot: number }
+/** distance (m) entre le bord d'un bâtiment et le feuillage de l'arbre d'une cellule ; négative si le feuillage entre dans le bâtiment */
+export function treeClearance(b: Footprint, species: number, i: number, j: number) {
+  const [hw, hd] = b.rot % 2 ? [b.d / 2, b.w / 2] : [b.w / 2, b.d / 2], [x, z] = treePos(i, j);
+  return Math.hypot(Math.max(0, Math.abs(x - b.x) - hw), Math.max(0, Math.abs(z - b.z) - hd)) - treeReach(species, i, j);
+}
+
+/** abat les arbres dont le feuillage passe à moins de `gap` mètres (plus `rel` × leur hauteur) d'un bâtiment */
+export function clearTreesAround(w: World, b: Footprint, gap: number, rel = 0) {
+  const R = Math.max(b.w, b.d) / 2 + 30;
+  const i0 = Math.max(0, Math.floor((b.x - R) / CELL)), i1 = Math.min(N - 1, Math.floor((b.x + R) / CELL));
+  const j0 = Math.max(0, Math.floor((b.z - R) / CELL)), j1 = Math.min(N - 1, Math.floor((b.z + R) / CELL));
+  let n = 0;
+  for (let j = j0; j <= j1; j++) for (let i = i0; i <= i1; i++) {
+    const k = j * N + i, t = w.trees[k];
+    if (t && treeClearance(b, t, i, j) < gap + rel * treeHeight(t, i, j)) { w.trees[k] = 0; n++; }
+  }
+  if (n) w.rev.trees++;
+  return n;
+}
+
 export function setSurfRect(w: World, x0: number, z0: number, x1: number, z1: number, s: Surf) {
   const i0 = Math.max(0, Math.floor(x0 / SCELL)), j0 = Math.max(0, Math.floor(z0 / SCELL));
   const i1 = Math.min(SN - 1, Math.floor(x1 / SCELL)), j1 = Math.min(SN - 1, Math.floor(z1 / SCELL));
@@ -137,6 +163,63 @@ export function sculpt(w: World, x: number, z: number, r: number, mode: 'raise' 
   }
   w.rev.height++;
   return vol;
+}
+
+const nearWater = (w: World, i: number, j: number) => {
+  for (let b = -1; b <= 0; b++) for (let a = -1; a <= 0; a++) { const ii = i + a, jj = j + b; if (ii >= 0 && jj >= 0 && ii < N && jj < N && w.water[jj * N + ii] !== NO_WATER) return true; }
+  return false;
+};
+
+/** plateforme parfaitement plane sous un bâtiment, raccordée au terrain sur `blend` mètres ; les rives ne sont pas touchées */
+export function levelPad(w: World, b: Footprint, blend = 8, h = heightAt(w, b.x, b.z)) {
+  const [hw, hd] = b.rot % 2 ? [b.d / 2, b.w / 2] : [b.w / 2, b.d / 2], M = CELL * 1.05; // la maille fait 4 m : on déborde d'une maille
+  const R = M + blend;
+  for (let j = Math.max(0, Math.floor((b.z - hd - R) / CELL)); j <= Math.min(N, Math.ceil((b.z + hd + R) / CELL)); j++)
+    for (let i = Math.max(0, Math.floor((b.x - hw - R) / CELL)); i <= Math.min(N, Math.ceil((b.x + hw + R) / CELL)); i++) {
+      const d = Math.hypot(Math.max(0, Math.abs(i * CELL - b.x) - hw), Math.max(0, Math.abs(j * CELL - b.z) - hd)) - M;
+      if (d >= blend || (d > 1.7 && nearWater(w, i, j))) continue; // un coin de maille peut être à 5,7 m du bâtiment
+      const u = d <= 0 ? 1 : 1 - d / blend, k = hIdx(i, j);
+      w.heights[k] += (h - w.heights[k]) * u * u * (3 - 2 * u);
+    }
+  w.rev.height++;
+}
+
+/** distance entre deux emprises au sol (m) */
+export function footprintGap(a: Footprint, b: Footprint) {
+  const h = (o: Footprint) => (o.rot % 2 ? [o.d / 2, o.w / 2] : [o.w / 2, o.d / 2]), [aw, ad] = h(a), [bw, bd] = h(b);
+  return Math.hypot(Math.max(0, Math.abs(a.x - b.x) - aw - bw), Math.max(0, Math.abs(a.z - b.z) - ad - bd));
+}
+
+/** plus grand écart de hauteur du sol sous un bâtiment, hors de l'eau (m) */
+export function padBump(w: World, b: Footprint) {
+  const [hw, hd] = b.rot % 2 ? [b.d / 2, b.w / 2] : [b.w / 2, b.d / 2], h = heightAt(w, b.x, b.z);
+  let m = 0;
+  for (let z = -hd; z <= hd; z++) for (let x = -hw; x <= hw; x++) if (waterAt(w, b.x + x, b.z + z) === NO_WATER) m = Math.max(m, Math.abs(heightAt(w, b.x + x, b.z + z) - h));
+  return m;
+}
+
+const midH = (w: World, i: number, j: number) => (w.heights[hIdx(i, j)] + w.heights[hIdx(i + 1, j)] + w.heights[hIdx(i, j + 1)] + w.heights[hIdx(i + 1, j + 1)]) / 4;
+/** cellules réellement sous l'eau (à relever avant un terrassement) */
+export function submerged(w: World) {
+  const m = new Uint8Array(N * N);
+  for (let j = 0; j < N; j++) for (let i = 0; i < N; i++) { const k = j * N + i; if (w.water[k] !== NO_WATER && midH(w, i, j) < w.water[k]) m[k] = 1; }
+  return m;
+}
+/** rend son lit à une rivière ou un étang que les terrassements ont recouvert de terre */
+export function reopenWater(w: World, before: Uint8Array) {
+  let n = 0;
+  for (let j = 0; j < N; j++) for (let i = 0; i < N; i++) {
+    const k = j * N + i, lv = w.water[k];
+    if (!before[k] || lv === NO_WATER || midH(w, i, j) < lv - 0.25) continue;
+    n++;
+    for (let b = -4; b <= 5; b++) for (let a = -4; a <= 5; a++) {
+      const ii = i + a, jj = j + b; if (ii < 0 || jj < 0 || ii > N || jj > N) continue;
+      const d = Math.hypot(a - 0.5, b - 0.5) * CELL, q = hIdx(ii, jj);
+      w.heights[q] = Math.min(w.heights[q], d < 3 ? lv - 0.8 : lv + 0.35 + (d - 3) * 0.2);
+    }
+  }
+  if (n) w.rev.height++;
+  return n;
 }
 
 /** passerelle : cellule d'eau (4 m) dont une sous-cellule de surface porte une allée */

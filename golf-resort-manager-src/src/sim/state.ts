@@ -3,7 +3,7 @@ import { Rng } from '../core/rng';
 import { envById } from '../data/environments';
 import { BuildingType, BUILDINGS } from '../data/buildings';
 import { Role, ROLES } from '../data/staff';
-import { World, rebuildOcc } from './world';
+import { World, rebuildOcc, clearTreesAround, levelPad, heightAt } from './world';
 import { generateTerrain, RoadInfo } from './terrain';
 import { playHole } from './golf';
 import { layoutDomain } from './coursegen';
@@ -168,6 +168,7 @@ export function addBuilding(s: GameState, type: BuildingType, x: number, z: numb
   const b: Building = { id: nextId(s), type, level, x, z, rot, w: f.w, d: f.d, built: s.time.day, condition: 100, walkable: BUILDINGS[type].walkable };
   s.buildings.push(b);
   rebuildOcc(s.world, s.buildings);
+  clearTreesAround(s.world, b, 1);
   return b;
 }
 
@@ -223,6 +224,11 @@ export function newGame(o: NewGameOptions): GameState {
   void pr;
   addBuilding(s, 'putting', L.putting[0], L.putting[1], 0);
   addBuilding(s, 'barn', L.barn.x, L.barn.z, L.barn.rot);
+  // les bâtiments de départ sont dégagés : aucun grand arbre ne les cache, quel que soit le côté d'où on regarde
+  for (const b of s.buildings) clearTreesAround(world, b, 3, 0.25);
+  // sol plan sous chacun (sinon il traverse le plancher ou recouvre les lignes du parking) : raccords d'abord, plateformes ensuite
+  const alt = s.buildings.map((b) => heightAt(world, b.x, b.z));
+  for (const blend of [8, 0.01]) s.buildings.forEach((b, n) => levelPad(world, b, blend, alt[n]));
   // revêtement du parking
   const pk = s.buildings.find((b) => b.type === 'parking')!;
   for (let dz = -pk.d / 2; dz <= pk.d / 2; dz += 2) for (let dx = -pk.w / 2; dx <= pk.w / 2; dx += 2) paintCircle(world, pk.x + dx, pk.z + dz, 1.5, Surf.Parking, { keep: [Surf.Water] });
