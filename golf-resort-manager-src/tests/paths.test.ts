@@ -2,7 +2,7 @@
 import { describe, it, expect } from 'vitest';
 import { ENVIRONMENTS } from '../src/data/environments';
 import { BUILDINGS } from '../src/data/buildings';
-import { newGame, type GameState } from '../src/sim/state';
+import { newGame, PAVED, type GameState } from '../src/sim/state';
 import { teeFurniture, greenSide, type P2 } from '../src/sim/course';
 import { gardenOf, plazaSpots, plaza } from '../src/sim/garden';
 import { upgradeBuilding, canPlace } from '../src/sim/editor';
@@ -14,11 +14,11 @@ import { SN, SCELL, fountainOf, footprintGap, rebuildOcc } from '../src/sim/worl
 import { Surf } from '../src/sim/surfaces';
 
 const at = (p: P2) => Math.floor(p[1] / SCELL) * SN + Math.floor(p[0] / SCELL);
-/** cases d'allée, de route ou de parking que l'on atteint depuis le parking */
+/** cases d'allée, de route ou de parking que l'on atteint depuis le parking, de proche en proche : aucun trou n'est toléré */
 function reach(s: GameState) {
   const f = s.world.surf, ok = (k: number) => f[k] === Surf.Path || f[k] === Surf.Road || f[k] === Surf.Parking;
   const pk = s.buildings.find((b) => b.type === 'parking')!, st = [at([pk.x, pk.z])], seen = new Uint8Array(SN * SN); seen[st[0]] = 1;
-  while (st.length) { const k = st.pop()!; for (let b = -2; b <= 2; b++) for (let a = -2; a <= 2; a++) { const q = k + b * SN + a; if (q >= 0 && q < SN * SN && !seen[q] && ok(q)) { seen[q] = 1; st.push(q); } } }
+  while (st.length) { const k = st.pop()!; for (const d of [1, -1, SN, -SN]) { const q = k + d; if (q >= 0 && q < SN * SN && !seen[q] && ok(q)) { seen[q] = 1; st.push(q); } } }
   return { seen, near: (p: P2, r = 3) => { for (let b = -r; b <= r; b++) for (let a = -r; a <= r; a++) if (seen[at(p) + b * SN + a]) return true; return false; } };
 }
 const linked = (s: GameState) => { const r = reach(s); return s.holes.flatMap((h) => [r.near(teeFurniture(h).pathIn) ? [] : [`départ ${h.id}`], r.near(greenSide(h)) ? [] : [`green ${h.id}`]].flat()); };
@@ -95,7 +95,7 @@ describe('allées et abords', () => {
     expect(linked(s).length).toBeGreaterThan(9);
     const back = deserialize(serialize(s));
     expect(linked(back)).toEqual([]);
-    expect(back.paved).toBe(true);
+    expect(back.paved).toBe(PAVED);
     // la remise en état ne revient pas sur ce que le joueur change ensuite
     back.world.surf[at(p)] = Surf.Flowers;
     expect(deserialize(serialize(back)).world.surf[at(p)]).toBe(Surf.Flowers);

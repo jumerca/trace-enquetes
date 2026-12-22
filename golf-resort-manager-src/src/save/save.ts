@@ -1,7 +1,7 @@
 // Sauvegardes : IndexedDB (plusieurs carrières), compression gzip, empreinte de contrôle, copie de secours,
 // migrations de schéma, export / import de fichiers .grm. Les sauvegardes ne sont jamais effacées par les mises à jour.
 import { fnv1a } from '../core/rng';
-import type { GameState } from '../sim/state';
+import { PAVED, type GameState } from '../sim/state';
 import { SCHEMA } from '../sim/state';
 import { createWorld, rebuildOcc, clearTreesAround, levelPad, padBump } from '../sim/world';
 import { migrate } from './migrate';
@@ -61,15 +61,15 @@ export function deserialize(json: string): GameState {
   rebuildOcc(s.world, s.buildings);
   // parties d'avant la 0.12.3 : des arbres pouvaient pousser dans les bâtiments et le sol bosselé cachait les lignes du parking
   for (const b of s.buildings) { clearTreesAround(s.world, b, 0); if (padBump(s.world, b) > 0.25) levelPad(s.world, b); }
-  // parties d'avant la 0.13 : parvis, tour du club-house et allées reliées, une seule fois
-  if (!s.paved) {
+  // parties d'avant la 0.13.1 : parvis, tour du club-house et allées reliées, une seule fois
+  if (s.paved !== PAVED) {
     const ch = s.buildings.find((b) => b.type === 'clubhouse');
     if (ch) {
       paveHub(s.world, ch);
       linkHub(s.world, ch, s.buildings.filter((b) => b.type === 'putting' || b.type === 'practice' || b.type === 'barn'));
       mendPaths(s.world, s.holes, plaza(ch));
     }
-    s.paved = true;
+    s.paved = PAVED;
   }
   return s;
 }

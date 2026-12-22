@@ -193,6 +193,7 @@ export function layPaths(w: World, holes: Hole[], start: P2, end: P2) {
     prev = best!.gs;
   }
   paintPath(w, prev, end);
+  joinCorners(w);
 }
 
 /** trace un trou complet : départs en plateformes, rough, fairway, avant-green, green, bunkers stratégiques */
@@ -349,20 +350,32 @@ function paintRect(w: World, x: number, z: number, dir: P2, hl: number, hw: numb
 }
 
 /** allée de voiturettes : itinéraire qui contourne fairways, greens, départs et bunkers, puis lissé en courbes douces */
-export function paintPath(w: World, a: P2, b: P2, width = 3.4, over: Surf[] = []) { drawPath(w, routeAround(w, a, b, over).pts, width, over); }
+export function paintPath(w: World, a: P2, b: P2, width = PATH_W, over: Surf[] = []) { drawPath(w, routeAround(w, a, b, over).pts, width, over); }
+
+/** largeur des allées (m) : assez pour couvrir deux cases de sol de 2 m, sinon elles se coupent au rendu */
+export const PATH_W = 4.2;
+/** deux cases d'allée qui ne se touchent que par un coin : l'une des cases d'herbe voisines est revêtue */
+function joinCorners(w: World) {
+  const f = w.surf, soft = (k: number) => f[k] !== Surf.Bunker && f[k] !== Surf.Green && f[k] !== Surf.Tee && f[k] !== Surf.Water && f[k] !== Surf.Road && f[k] !== Surf.Parking;
+  for (let j = 0; j < SN - 1; j++) for (let i = 0; i < SN - 1; i++) {
+    const k = j * SN + i, P = (q: number) => f[q] === Surf.Path;
+    for (const [a, b, c, d] of [[k, k + SN + 1, k + 1, k + SN], [k + 1, k + SN, k, k + SN + 1]]) if (P(a) && P(b) && !P(c) && !P(d)) { if (soft(d)) f[d] = Surf.Path; else if (soft(c)) f[c] = Surf.Path; }
+  }
+}
 
 /** comble les trous d'un réseau existant sans déplacer le mobilier des départs : les allées déjà tracées servent de guide */
 export function mendPaths(w: World, holes: Hole[], start: P2) {
   let prev = start;
   for (const h of holes) {
     const inn = teeFurniture(h).pathIn, gs = greenSide(h);
-    for (const [a, b] of [[prev, inn], [inn, gs]]) paintPath(w, a, b, 3.4, [Surf.Fringe]); // une ancienne allée peut frôler un green
+    for (const [a, b] of [[prev, inn], [inn, gs]]) paintPath(w, a, b, PATH_W, [Surf.Fringe]); // une ancienne allée peut frôler un green
     prev = gs;
   }
+  joinCorners(w);
 }
 
 /** peint une allée le long d'une ligne ; `over` : surfaces qu'elle a exceptionnellement le droit de recouvrir */
-export function drawPath(w: World, pts: P2[], width = 3.4, over: Surf[] = []) {
+export function drawPath(w: World, pts: P2[], width = PATH_W, over: Surf[] = []) {
   // lissage de Chaikin
   let pl = pts;
   for (let it = 0; it < 3; it++) {
@@ -375,7 +388,7 @@ export function drawPath(w: World, pts: P2[], width = 3.4, over: Surf[] = []) {
     pl = out;
   }
   // le fairway n'est traversé que faute d'autre passage : l'allée y continue au lieu de s'arrêter dans l'herbe
-  const only = [Surf.Meadow, Surf.Rough, Surf.Forest, Surf.Flowers, Surf.DeepRough, Surf.Rock, Surf.Sand, Surf.Fairway, ...over];
+  const only = [Surf.Meadow, Surf.Rough, Surf.Forest, Surf.Flowers, Surf.DeepRough, Surf.Rock, Surf.Sand, Surf.Fairway, Surf.Range, ...over];
   for (let i = 0; i < pl.length - 1; i++) {
     const p = pl[i], q = pl[i + 1], L = Math.hypot(q[0] - p[0], q[1] - p[1]);
     for (let d = 0; d <= L; d += 0.8) {
@@ -416,7 +429,10 @@ function routeAround(w: World, a: P2, b: P2, over: Surf[] = []): { pts: P2[]; co
       if (t === Surf.Green || t === Surf.Tee || t === Surf.Bunker || t === Surf.Fringe) near = 3;
       else if (t === Surf.Fairway) near = Math.max(near, 1);
     }
-    return (w.trees[k] ? 4 : 1.2) + near * 2.5;
+    // ni contre le parking ou un mur : l'allée part franchement du parvis
+    let kerb = 0;
+    for (let b = -1; b <= 1; b++) for (let a = -1; a <= 1; a++) { const q = Math.min(N - 1, Math.max(0, j + b)) * N + Math.min(N - 1, Math.max(0, i + a)); if (w.occ[q] >= 0) kerb = 5; }
+    return (w.trees[k] ? 4 : 1.2) + near * 2.5 + kerb;
   };
   const idx = (i: number, j: number) => (j - lo[1]) * W + (i - lo[0]);
   const open: [number, number][] = [];

@@ -379,8 +379,8 @@ function afterRound(s: GameState, a: Agent, _g: Golfer, from: string) {
     }
     if (step === 'shop' && a.plan!.shop && ps) { walkTo(s, a, door(ps), 'shop'); return; }
   }
-  // une partie sur deux s'attarde sur le parvis
-  if (from !== 'plaza' && ch && (a.group ?? a.id) % 2 === 0) {
+  // une partie sur deux s'attarde sur le parvis, sauf sous la pluie
+  if (from !== 'plaza' && ch && (a.group ?? a.id) % 2 === 0 && !currentConditions(s).raining) {
     const spots = plazaSpots(s.world, ch, s.buildings.filter((b) => b !== ch));
     const used = new Set(s.agents.filter((x) => x.seat !== undefined && x.seat >= 2000).map((x) => x.seat! - 2000));
     const free = spots.findIndex((_, k) => !used.has(k));
