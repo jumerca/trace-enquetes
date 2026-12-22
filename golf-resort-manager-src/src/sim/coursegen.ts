@@ -205,6 +205,12 @@ export function layoutDomain(w: World, road: RoadInfo, seed: number): Layout {
   // l'aire de practice est alignée sur l'un des quatre axes du bâtiment
   const axes: P2[] = [[0, 1], [1, 0], [0, -1], [-1, 0]];
   practice.dir = axes[practice.rot];
+  // putting green : premier emplacement au sec, à l'écart du bâtiment du practice et de son aire
+  for (const [dx, dz] of [[34, -30], [-34, -30], [34, -50], [-34, -50], [12, -56], [-12, -56]]) {
+    const p: P2 = [hub[0] + dx, hub[1] + dz], ax = practice.dir, u = Math.max(0, (p[0] - practice.x) * ax[0] + (p[1] - practice.z) * ax[1]);
+    if (!dry(w, p, 16) || !okGround(w, p, 14) || Math.hypot(p[0] - practice.x, p[1] - practice.z) < 33 || Math.hypot(p[0] - practice.x - ax[0] * u, p[1] - practice.z - ax[1] * u) < 40) continue;
+    putting[0] = p[0]; putting[1] = p[1]; break;
+  }
   const pdir = practice.dir, pside: P2 = [-pdir[1], pdir[0]];
   for (let d = 4; d <= 235; d += 3) {
     const cx = practice.x + pdir[0] * d, cz = practice.z + pdir[1] * d;
@@ -235,12 +241,12 @@ export function layoutDomain(w: World, road: RoadInfo, seed: number): Layout {
   for (const h of holes) paintHole(w, h, { seed });
   plantParkland(w, holes, seed);
   for (const h of holes) h.pin = pinFor(h, rng);
+  // putting green d'entraînement, posé avant les allées pour qu'elles le contournent
+  sculpt(w, putting[0], putting[1], 16, 'flatten', 0.8, heightAt(w, putting[0], putting[1]));
+  paintBlob(w, putting[0], putting[1], 11, Surf.Green, 99, [Surf.Path, Surf.Road]);
   // chemins : club-house → départ 1, green → départ suivant, green 9 → club-house
   layPaths(w, holes, [hub[0], hub[1] - 34], [hub[0], hub[1] - 34]);
   paintPath(w, [hub[0], hub[1] - 30], [practice.x, practice.z]);
-  // putting green d'entraînement
-  sculpt(w, putting[0], putting[1], 16, 'flatten', 0.8, heightAt(w, putting[0], putting[1]));
-  paintBlob(w, putting[0], putting[1], 11, Surf.Green, 99, [Surf.Path, Surf.Road]);
 
   // hangar d'entretien : en lisière, à 110-180 m du club-house
   let barn = { x: hub[0] + 90, z: hub[1] - 10, rot: 0 };

@@ -2,7 +2,7 @@
 // saisonnières (floraison, feuillage d'automne, arbres nus en hiver), rochers et massifs fleuris. Découpage en
 // régions pour l'élimination hors champ.
 import * as THREE from 'three';
-import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
+import { mergeGeometries, mergeVertices } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import type { GameState } from '../sim/state';
 import { N, CELL, SN, SCELL, heightAt, treeHeight, treePos, NO_WATER, isBridge } from '../sim/world';
 import { TREE_KINDS, TreeSpecies, DECIDUOUS } from '../data/environments';
@@ -12,18 +12,18 @@ import { valueNoise, hash2 } from '../core/rng';
 
 const REGION = 32; // cellules (128 m) : régions assez petites pour que l'élimination hors champ soit efficace
 
-/** relief irrégulier ; avec smooth, les normales d'origine (arrondies) sont gardées : feuillage doux et rond */
-function jitter(g: THREE.BufferGeometry, amt: number, seed: number, smooth = false) {
-  const p = g.attributes.position as THREE.BufferAttribute;
+/** bosses douces (grandes ondulations, pas de bruit fin) : même relief à tous les niveaux de détail, sans à-coup au changement */
+function lumps(g: THREE.BufferGeometry, amt: number, seed: number) {
+  const p = g.attributes.position as THREE.BufferAttribute, v = new THREE.Vector3();
   for (let i = 0; i < p.count; i++) {
-    const x = p.getX(i), y = p.getY(i), z = p.getZ(i);
-    const k = hash2(Math.round(x * 100), Math.round(y * 100 + z * 37), seed);
-    const s = 1 + (k - 0.5) * amt;
-    p.setXYZ(i, x * s, y * (1 + (k - 0.5) * amt * 0.5), z * s);
+    v.fromBufferAttribute(p, i);
+    const l = v.length() || 1, x = v.x / l, y = v.y / l, z = v.z / l;
+    const k = Math.sin(x * 3.1 + seed * 1.7) + Math.sin(y * 3.7 + seed * 2.3) + Math.sin(z * 3.4 + seed * 0.9);
+    v.multiplyScalar(1 + (k / 3) * amt); p.setXYZ(i, v.x, v.y, v.z);
   }
-  if (!smooth) g.computeVertexNormals();
   return g;
 }
+const smooth = (a: number, b: number, x: number) => { const t = Math.min(1, Math.max(0, (x - a) / (b - a))); return t * t * (3 - 2 * t); };
 function colored(g: THREE.BufferGeometry, c: THREE.Color, shade = 0, tones = false) {
   const n = g.attributes.position.count;
   const col = new Float32Array(n * 3);
@@ -33,78 +33,140 @@ function colored(g: THREE.BufferGeometry, c: THREE.Color, shade = 0, tones = fal
   for (let i = 0; i < n; i++) {
     // ombrage interne : le bas du houppier est plus sombre
     let k = 1 - shade + shade * Math.min(1, Math.max(0, (p.getY(i) - 0.3) / 0.7));
-    // feuillage en deux ou trois tons : dessus éclairé, dessous dans l'ombre, chaque touffe sa nuance
-    if (tones) { const ny = nr.getY(i); k *= (ny > 0.45 ? 1.1 : ny > -0.15 ? 0.97 : 0.8) * (tn ? tn.getX(i) : 1); }
+    // feuillage : dessus éclairé, dessous dans l'ombre, chaque touffe sa nuance
+    if (tones) k *= (0.8 + 0.36 * smooth(-0.55, 0.75, nr.getY(i))) * (tn ? tn.getX(i) : 1);
     col[i * 3] = c.r * k; col[i * 3 + 1] = c.g * k; col[i * 3 + 2] = c.b * k;
   }
   g.setAttribute('color', new THREE.BufferAttribute(col, 3));
   return g;
 }
 const W = new THREE.Color(1, 1, 1);
-/** normales de sphère (la version allégée de l'icosaèdre a sinon des normales par face, d'où un aspect taillé) */
-function roundNormals(g: THREE.BufferGeometry) {
-  const p = g.attributes.position as THREE.BufferAttribute, nr = new Float32Array(p.count * 3), v = new THREE.Vector3();
+/** boule à sommets partagés (cinq fois moins de sommets que l'icosaèdre d'origine) et normales de sphère */
+function ball(r: number, det: number) {
+  const g = new THREE.IcosahedronGeometry(r, det);
+  g.deleteAttribute('uv'); g.deleteAttribute('normal');
+  const m = mergeVertices(g, 1e-4), p = m.attributes.position as THREE.BufferAttribute, nr = new Float32Array(p.count * 3), v = new THREE.Vector3();
   for (let i = 0; i < p.count; i++) { v.fromBufferAttribute(p, i).normalize(); nr.set([v.x, v.y, v.z], i * 3); }
-  g.setAttribute('normal', new THREE.BufferAttribute(nr, 3));
-  return g;
+  m.setAttribute('normal', new THREE.BufferAttribute(nr, 3));
+  return m;
+}
+/** touffe : rayon, centre, étirement, graine */
+type Puff = [number, number, number, number, number, number, number, number];
+/** houppier : boules réunies, sans les faces enfouies dans une boule voisine (jamais visibles) */
+function crownOf(puffs: Puff[], det: number, shade: number) {
+  const parts = puffs.map(([r, x, y, z, sx, sy, sz, seed], me) => {
+    const g = lumps(ball(r, det), 0.05, seed).scale(sx, sy, sz).translate(x, y, z);
+    const p = g.attributes.position as THREE.BufferAttribute, idx = g.index!, keep: number[] = [];
+    const buried = (i: number) => puffs.some(([R, X, Y, Z, a, b, c], o) => o !== me && ((p.getX(i) - X) / (R * a)) ** 2 + ((p.getY(i) - Y) / (R * b)) ** 2 + ((p.getZ(i) - Z) / (R * c)) ** 2 < 0.86);
+    for (let i = 0; i < idx.count; i += 3) { const t = [idx.getX(i), idx.getX(i + 1), idx.getX(i + 2)]; if (!t.every(buried)) keep.push(...t); }
+    g.setIndex(keep);
+    g.setAttribute('tone', new THREE.BufferAttribute(new Float32Array(p.count).fill(0.93 + (seed % 3) * 0.06), 1));
+    return g;
+  });
+  const g = colored(mergeGeometries(parts)!, W, shade, true);
+  g.deleteAttribute('tone');
+  return compact(g);
+}
+/** retire les sommets qu'aucune face n'utilise plus */
+function compact(g: THREE.BufferGeometry) {
+  const idx = g.index!, map = new Map<number, number>(), order: number[] = [], out: number[] = [];
+  for (let i = 0; i < idx.count; i++) { const k = idx.getX(i); let m = map.get(k); if (m === undefined) { m = order.length; map.set(k, m); order.push(k); } out.push(m); }
+  const r = new THREE.BufferGeometry();
+  for (const [name, at] of Object.entries(g.attributes)) { const a = new Float32Array(order.length * 3); order.forEach((k, m) => { for (let q = 0; q < 3; q++) a[m * 3 + q] = (at as THREE.BufferAttribute).getComponent(k, q); }); r.setAttribute(name, new THREE.BufferAttribute(a, 3)); }
+  r.setIndex(out);
+  return r;
+}
+/** tronc tourné, sans faces de bouts : pied évasé de près, simple fût de loin */
+const trunkOf = (r0: number, r1: number, h: number, c: string, lod: Lod) => {
+  const prof = lod < 2 ? [[r0 * 1.15, 0], [r1, h]] : lod < 3 ? [[r0 * 1.5, 0], [r0, h * 0.2], [r1, h]] : [[r0 * 1.55, 0], [r0 * 1.08, h * 0.14], [(r0 + r1) / 2, h * 0.5], [r1, h]];
+  return colored(new THREE.LatheGeometry(prof.map(([x, y]) => new THREE.Vector2(x, y)), [4, 5, 7, 10][lod]), new THREE.Color(c));
+};
+
+/** niveaux de détail : 0 de très loin (silhouette seule), 3 de près */
+type Lod = 0 | 1 | 2 | 3;
+const LODS: Lod[] = [0, 1, 2, 3];
+
+/** tronc normalisé (hauteur d'arbre 1) */
+function trunkGeo(sp: TreeSpecies, lod: Lod): THREE.BufferGeometry {
+  switch (sp) {
+    case 'birch': return trunkOf(0.027, 0.02, 0.62, '#EFEBE0', lod);
+    case 'pine': return trunkOf(0.038, 0.026, 0.8, '#8A5A3C', lod);
+    case 'fir': return trunkOf(0.034, 0.028, 0.3, '#8A5A3A', lod);
+    case 'cypress': return trunkOf(0.03, 0.026, 0.18, '#8A5A3A', lod);
+    case 'gorse': return trunkOf(0.02, 0.02, 0.05, '#8A5A3A', 0);
+    case 'olive': return mergeGeometries([trunkOf(0.075, 0.055, 0.45, '#8C7355', lod).rotateZ(0.12), trunkOf(0.045, 0.04, 0.35, '#8C7355', lod).translate(0.07, 0.24, 0).rotateZ(-0.3)])!;
+    case 'palm': {
+      // stipe courbe à bagues
+      const segs: THREE.BufferGeometry[] = [];
+      for (let k = 0; k < 7; k++) segs.push(colored(new THREE.CylinderGeometry(0.03, 0.036, 0.145, lod < 2 ? 5 : 8, 1, true).translate(Math.sin(k * 0.24) * 0.05, 0.07 + k * 0.13, 0), new THREE.Color(k % 2 ? '#A98658' : '#B8955F')));
+      return mergeGeometries(segs)!;
+    }
+    default: return trunkOf(0.052, 0.04, 0.52, sp === 'chestnut' ? '#7E5236' : '#8F5E3C', lod);
+  }
 }
 
-/** géométries normalisées (hauteur 1) : [tronc, houppier] */
-function speciesGeo(sp: TreeSpecies, lowPoly: boolean): [THREE.BufferGeometry, THREE.BufferGeometry] {
-  const det = lowPoly ? 0 : 1;
-  const bark = new THREE.Color('#8A5A3A');
-  // touffe de feuillage : boule ronde à peine bosselée, normales de sphère (ombrage doux même en version allégée),
-  // nuance propre à chaque touffe
-  const blob = (r: number, x: number, y: number, z: number, sx = 1, sy = 1, sz = 1, seed = 1) => {
-    const g0 = roundNormals(new THREE.IcosahedronGeometry(r, det));
-    const g = jitter(g0.scale(sx, sy, sz).translate(x, y, z), 0.1, seed, true);
-    g.setAttribute('tone', new THREE.BufferAttribute(new Float32Array(g.attributes.position.count).fill(0.9 + (seed % 3) * 0.08), 1));
-    return g;
-  };
+/** houppier normalisé (hauteur d'arbre 1) */
+function crownGeo(sp: TreeSpecies, lod: Lod): THREE.BufferGeometry {
+  const pick = (all: Puff[], few: number) => (lod < 1 ? all.slice(0, few) : all);
   switch (sp) {
-    case 'oak': case 'chestnut': {
-      const tr = colored(new THREE.CylinderGeometry(0.035, 0.06, 0.5, 6).translate(0, 0.25, 0), bark);
-      const parts = [blob(0.27, 0, 0.66, 0, 1, 0.85, 1, 2), blob(0.2, 0.16, 0.56, 0.08, 1, 0.9, 1, 3), blob(0.2, -0.14, 0.58, -0.1, 1, 0.9, 1, 4)];
-      if (!lowPoly) parts.push(blob(0.18, 0.02, 0.82, 0.05, 1, 0.8, 1, 5));
-      return [tr, colored(mergeGeometries(parts.map((g) => g.toNonIndexed()))!, W, 0.3, true)];
-    }
-    case 'birch': {
-      const tr = colored(new THREE.CylinderGeometry(0.022, 0.03, 0.62, 6).translate(0, 0.31, 0), new THREE.Color('#E9E5DA'));
-      return [tr, colored(mergeGeometries([blob(0.17, 0, 0.66, 0, 0.9, 1.6, 0.9, 6), blob(0.13, 0.06, 0.48, 0.03, 1, 1.2, 1, 7)].map((g) => g.toNonIndexed()))!, W, 0.25, true)];
-    }
-    case 'pine': {
-      const tr = colored(new THREE.CylinderGeometry(0.025, 0.04, 0.78, 6).translate(0, 0.39, 0).rotateZ(0.04), new THREE.Color('#6A4A33'));
-      return [tr, colored(mergeGeometries([blob(0.21, 0, 0.84, 0, 1.2, 0.6, 1.15, 8), blob(0.17, 0.13, 0.74, 0.06, 1.1, 0.65, 1, 9), blob(0.15, -0.1, 0.95, -0.05, 1, 0.65, 1, 10), blob(0.13, 0.02, 0.68, -0.14, 1, 0.6, 1, 11)].map((g) => g.toNonIndexed()))!, W, 0.3, true)];
-    }
+    case 'oak': return crownOf(pick([[0.26, 0, 0.7, 0, 1, 0.92, 1, 2], [0.2, 0.19, 0.57, 0.07, 1, 0.92, 1, 3], [0.2, -0.17, 0.58, -0.1, 1, 0.92, 1, 4], [0.19, -0.06, 0.56, 0.19, 1, 0.9, 1, 6], [0.18, 0.07, 0.58, -0.19, 1, 0.9, 1, 5]], 3), lod, 0.26);
+    case 'chestnut': return crownOf(pick([[0.29, 0, 0.62, 0, 1, 0.95, 1, 5], [0.2, 0.05, 0.84, 0.02, 1, 0.85, 1, 7], [0.17, -0.19, 0.5, 0.08, 1, 0.9, 1, 3], [0.17, 0.2, 0.52, -0.06, 1, 0.9, 1, 4]], 2), lod, 0.26);
+    case 'birch': return crownOf([[0.165, 0, 0.72, 0, 0.95, 1.5, 0.95, 6], [0.14, 0.05, 0.5, 0.03, 1.05, 1.15, 1.05, 7]], lod, 0.22);
+    case 'pine': return crownOf(pick([[0.22, 0, 0.84, 0, 1.2, 0.62, 1.15, 8], [0.17, 0.15, 0.74, 0.06, 1.1, 0.66, 1, 9], [0.15, -0.13, 0.76, -0.08, 1.05, 0.66, 1, 11], [0.14, -0.05, 0.94, -0.03, 1, 0.65, 1, 10]], 2), lod, 0.26);
     case 'fir': {
-      const tr = colored(new THREE.CylinderGeometry(0.02, 0.035, 0.3, 6).translate(0, 0.15, 0), bark);
-      const tiers = [0, 1, 2, 3].map((k) => new THREE.ConeGeometry(0.26 - k * 0.055, 0.34, lowPoly ? 6 : 8).translate(0, 0.28 + k * 0.19, 0).toNonIndexed());
-      return [tr, colored(jitter(mergeGeometries(tiers)!, 0.08, 10, true), W, 0.4, true)];
+      // jupes arrondies superposées
+      const seg = [6, 8, 11, 16][lod], tiers = lod < 1 ? 3 : 4;
+      const g = mergeGeometries(Array.from({ length: tiers }, (_, k) => {
+        const f = k / (tiers - 1), r = 0.27 - f * 0.145, h = 0.36 - f * 0.05, y = 0.16 + f * 0.51;
+        const prof = lod < 2 ? [[r, 0], [r * 0.88, 0.06], [0.0001, h]].slice(lod < 1 ? 1 : 0) : [[r * 0.6, 0.012], [r * 0.95, 0], [r * 0.98, 0.035], [r * 0.82, 0.085], [0.0001, h]];
+        const l = new THREE.LatheGeometry(prof.map(([x, z]) => new THREE.Vector2(x, z)), seg).translate(0, y, 0);
+        l.setAttribute('tone', new THREE.BufferAttribute(new Float32Array(l.attributes.position.count).fill(0.9 + f * 0.18), 1));
+        return l;
+      }))!;
+      g.deleteAttribute('uv');
+      const c = colored(g, W, 0.18, true); c.deleteAttribute('tone');
+      // les pointes des cônes produisent des faces de surface nulle : retirées
+      const p = c.attributes.position as THREE.BufferAttribute, ix = c.index!, keep: number[] = [], tip = (i: number) => Math.hypot(p.getX(i), p.getZ(i)) < 1e-3;
+      for (let i = 0; i < ix.count; i += 3) { const t = [ix.getX(i), ix.getX(i + 1), ix.getX(i + 2)]; if (t.filter(tip).length < 2) keep.push(...t); }
+      c.setIndex(keep);
+      return compact(c);
     }
-    case 'cypress': {
-      const tr = colored(new THREE.CylinderGeometry(0.02, 0.03, 0.15, 5).translate(0, 0.075, 0), bark);
-      return [tr, colored(jitter(roundNormals(new THREE.IcosahedronGeometry(0.5, det)).scale(0.22, 1, 0.22).translate(0, 0.55, 0).toNonIndexed(), 0.06, 11, true), W, 0.3, true)];
-    }
-    case 'olive': {
-      const tr = colored(mergeGeometries([new THREE.CylinderGeometry(0.06, 0.1, 0.45, 6).translate(0, 0.22, 0).rotateZ(0.12).toNonIndexed(), new THREE.CylinderGeometry(0.04, 0.06, 0.35, 5).translate(0.08, 0.4, 0).rotateZ(-0.3).toNonIndexed()])!, new THREE.Color('#6B5B48'));
-      return [tr, colored(mergeGeometries([blob(0.32, 0, 0.66, 0, 1.2, 0.55, 1.1, 12), blob(0.22, 0.2, 0.58, 0.1, 1, 0.6, 1, 13)].map((g) => g.toNonIndexed()))!, W, 0.3, true)];
-    }
-    case 'palm': {
-      const segs: THREE.BufferGeometry[] = [];
-      for (let k = 0; k < 6; k++) segs.push(new THREE.CylinderGeometry(0.026, 0.032, 0.16, 6).translate(Math.sin(k * 0.25) * 0.05, 0.08 + k * 0.15, 0).toNonIndexed());
-      const tr = colored(mergeGeometries(segs)!, new THREE.Color('#8B7558'));
-      const fronds: THREE.BufferGeometry[] = [];
-      for (let k = 0; k < 9; k++) {
-        const f = new THREE.BoxGeometry(0.42, 0.012, 0.07).translate(0.21, 0, 0).rotateZ(-0.35 - (k % 2) * 0.25).rotateY((k / 9) * Math.PI * 2).translate(0.1, 0.94, 0);
-        fronds.push(f.toNonIndexed());
+    case 'cypress': return colored(ball(0.5, Math.min(3, lod + 1)).scale(0.21, 0.93, 0.21).translate(0, 0.56, 0), W, 0.24, true);
+    case 'olive': return crownOf([[0.31, -0.02, 0.68, 0, 1.15, 0.62, 1.1, 12], [0.22, 0.24, 0.6, 0.08, 1, 0.68, 1, 13], [0.19, -0.2, 0.58, -0.12, 1, 0.68, 1, 10]], lod, 0.24);
+    case 'palm': return palmCrown(lod);
+    case 'gorse': return crownOf([[0.46, 0, 0.42, 0, 1.3, 0.9, 1.2, 14], [0.33, 0.45, 0.3, 0.2, 1, 0.85, 1, 15], [0.3, -0.42, 0.28, -0.16, 1, 0.85, 1, 16]], lod, 0.2);
+  }
+}
+
+/** palmes arquées, larges au milieu et pointues au bout, avec un pli central ; visibles des deux côtés */
+function palmCrown(lod: Lod) {
+  const n = lod < 1 ? 7 : 9, m = [2, 4, 6, 8][lod];
+  const pos: number[] = [], nor: number[] = [], col: number[] = [], idx: number[] = [];
+  for (let k = 0; k < n; k++) {
+    const a = (k / n) * Math.PI * 2 + (k % 2) * 0.12, up = k % 2 ? 0.16 : 0.05, L = 0.5 - (k % 2) * 0.05;
+    const ca = Math.cos(a), sa = Math.sin(a);
+    const at = (t: number, side: number) => {
+      const w = 0.1 * Math.sin(Math.PI * Math.min(1, 0.12 + t * 0.88)) ** 0.7;
+      const d = 0.02 + L * t * (1 - 0.18 * t), y = 0.96 + up * Math.sin(t * 2.2) * 1.1 - 0.42 * t * t - Math.abs(side) * w * 0.55;
+      return [0.05 + ca * d - sa * side * w, y, sa * d + ca * side * w];
+    };
+    for (const face of [1, -1]) for (const side of [1, -1]) {
+      const base = pos.length / 3;
+      for (let i = 0; i <= m; i++) for (const e of [0, side]) {
+        const t = i / m; pos.push(...at(t, e));
+        const tilt = 0.45 + t * 0.5, s = side * 0.35;
+        const v = new THREE.Vector3(ca * tilt - sa * s, 1, sa * tilt + ca * s).normalize().multiplyScalar(face);
+        nor.push(v.x, v.y, v.z);
+        const c = (face > 0 ? 1.02 : 0.72) * (e ? 0.92 : 1.1) * (k % 2 ? 1.04 : 0.94); col.push(c, c, c);
       }
-      return [tr, colored(mergeGeometries(fronds)!, W, 0)];
-    }
-    case 'gorse': {
-      const tr = colored(new THREE.CylinderGeometry(0.02, 0.02, 0.05, 4).translate(0, 0.02, 0), bark);
-      return [tr, colored(mergeGeometries([blob(0.5, 0, 0.45, 0, 1.4, 0.9, 1.3, 14), blob(0.35, 0.4, 0.35, 0.2, 1, 0.8, 1, 15)].map((g) => g.toNonIndexed()))!, W, 0.25, true)];
+      for (let i = 0; i < m; i++) { const q = base + i * 2; const flip = (side > 0) === (face > 0); idx.push(...(flip ? [q, q + 1, q + 2, q + 1, q + 3, q + 2] : [q, q + 2, q + 1, q + 1, q + 2, q + 3])); }
     }
   }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setAttribute('normal', new THREE.Float32BufferAttribute(nor, 3)); g.setAttribute('color', new THREE.Float32BufferAttribute(col, 3)); g.setIndex(idx);
+  // noix de coco : trois petites boules à la base des palmes
+  const nuts = [0, 1, 2].map((k) => colored(ball(0.035, 1).translate(0.05 + Math.cos(k * 2.1) * 0.045, 0.915, Math.sin(k * 2.1) * 0.045), new THREE.Color('#9A6A3C')));
+  return lod < 2 ? g : mergeGeometries([g, ...nuts])!;
 }
 
 /** teinte du feuillage selon l'essence, la saison et l'individu */
@@ -118,14 +180,14 @@ export function foliage(sp: TreeSpecies, se: string, k: number, out: THREE.Color
   } else if (se === 'printemps') out.set(k > 0.985 && sp !== 'pine' && sp !== 'fir' ? '#F4B6CE' : sp === 'birch' ? '#9AD255' : k > 0.5 ? '#6DBA45' : '#80C64A');
   else if (se === 'été') out.set(sp === 'birch' ? '#7FC24A' : sp === 'chestnut' ? '#4CA23E' : '#58AE40');
   else if (se === 'automne') out.set(k > 0.66 ? '#EC6A30' : k > 0.33 ? '#F4B43A' : sp === 'birch' ? '#F2D04A' : '#CF9236');
-  else out.set('#9A8670');
+  else out.set(sp === 'birch' ? '#E6F0F4' : '#CFE0E8'); // hiver : houppiers givrés
   out.multiplyScalar(0.88 + k * 0.24);
   return out;
 }
 
-interface Batch { sp: TreeSpecies; trunk: THREE.InstancedMesh; crown: THREE.InstancedMesh; shadow: THREE.InstancedMesh; cells: number[] }
-/** proxy : silhouette d'ombre, la version allégée du houppier (mêmes boules, moins de faces) : ombres rondes et peu coûteuses */
-interface SpeciesGeo { trunk: THREE.BufferGeometry; hi: THREE.BufferGeometry; lo: THREE.BufferGeometry; proxy: THREE.BufferGeometry }
+interface Batch { sp: TreeSpecies; trunk: THREE.InstancedMesh; crown: THREE.InstancedMesh; shadow: THREE.InstancedMesh; cells: number[]; cx: number; cz: number; lod: number }
+/** houppier à chaque niveau de détail ; l'ombre utilise une version allégée de la même silhouette */
+interface SpeciesGeo { trunk: THREE.BufferGeometry[]; crown: THREE.BufferGeometry[] }
 
 export class VegetationView {
   group = new THREE.Group();
@@ -133,9 +195,12 @@ export class VegetationView {
   private season = '';
   private rev = -1;
   private extras: THREE.InstancedMesh[] = [];
+  /** rochers, buissons, fleurs : trois niveaux de détail pour tout le domaine, selon la distance de cadrage */
+  private extraLods: { mesh: THREE.InstancedMesh; geos: THREE.BufferGeometry[] }[] = [];
+  private extraLod = -1;
   private mats: { trunk: THREE.MeshLambertMaterial; crown: THREE.MeshLambertMaterial; shadow: THREE.MeshBasicMaterial };
   private geos = new Map<TreeSpecies, SpeciesGeo>();
-  private far = false;
+  private view = { dist: 0, x: 0, z: 0 };
 
   constructor(private s: GameState, private quality: 'eco' | 'balanced' | 'ultra') {
     // le maillage d'ombre est dessiné dans la carte d'ombre seulement : invisible à l'écran (ni couleur ni profondeur)
@@ -144,13 +209,31 @@ export class VegetationView {
     this.buildExtras();
   }
 
-  /** dist : distance de cadrage de la caméra ; de loin, houppiers simplifiés (quatre fois moins de faces) */
-  update(dist = 0) {
-    const far = dist > 260;
-    if (far !== this.far) { this.far = far; for (const b of this.batches) { const g = this.geos.get(b.sp)!; b.crown.geometry = far ? g.lo : g.hi; } }
+  /** dist : distance de cadrage, (x, z) : point visé ; chaque région choisit son niveau de détail selon sa taille à l'écran */
+  update(dist = 0, x = 0, z = 0) {
+    const V = this.view;
+    if (Math.abs(dist - V.dist) > 4 || Math.abs(x - V.x) > 8 || Math.abs(z - V.z) > 8) { this.view = { dist, x, z }; for (const b of this.batches) this.setLod(b); }
+    this.setExtraLod();
     if (this.rev !== this.s.world.rev.trees + this.s.world.rev.height * 7) this.rebuild();
     const se = season(this.s.time.day);
     if (se !== this.season) this.recolor(se);
+  }
+
+  private setExtraLod() {
+    const d = this.view.dist, l = this.quality === 'eco' ? 0 : d < 70 ? 2 : d < 260 ? 1 : 0;
+    if (l === this.extraLod) return;
+    this.extraLod = l;
+    for (const e of this.extraLods) e.mesh.geometry = e.geos[l];
+  }
+
+  private setLod(b: Batch) {
+    // forêt dense : les arbres se cachent les uns les autres, on y passe plus tôt à la version allégée
+    const V = this.view, d = (V.dist + Math.max(0, Math.hypot(b.cx - V.x, b.cz - V.z) - 90) * 1.2) * (1 + b.cells.length / 300);
+    const l = Math.max(0, (d < 80 ? 3 : d < 175 ? 2 : d < 520 ? 1 : 0) - (this.quality === 'eco' ? 1 : 0));
+    if (l === b.lod) return;
+    b.lod = l;
+    const G = this.geos.get(b.sp)!;
+    b.trunk.geometry = G.trunk[l]; b.crown.geometry = G.crown[l]; b.shadow.geometry = G.crown[Math.max(0, l - 1)];
   }
 
   rebuild() {
@@ -169,14 +252,12 @@ export class VegetationView {
     const m = new THREE.Matrix4(), q = new THREE.Quaternion(), sc = new THREE.Vector3(), p = new THREE.Vector3(), up = new THREE.Vector3(0, 1, 0);
     for (const [key, cells] of buckets) {
       const sp = TREE_KINDS[Number(key.split(':')[0]) - 1];
-      if (!this.geos.has(sp)) {
-        const [tg, hi] = speciesGeo(sp, low), lo = low ? hi : speciesGeo(sp, true)[1];
-        this.geos.set(sp, { trunk: tg, hi, lo, proxy: lo });
-      }
+      if (!this.geos.has(sp)) this.geos.set(sp, { trunk: LODS.map((l) => trunkGeo(sp, l)), crown: LODS.map((l) => crownGeo(sp, l)) });
       const G = this.geos.get(sp)!;
-      const trunk = new THREE.InstancedMesh(G.trunk, this.mats.trunk, cells.length);
-      const crown = new THREE.InstancedMesh(this.far ? G.lo : G.hi, this.mats.crown, cells.length);
-      const shadow = new THREE.InstancedMesh(G.proxy, this.mats.shadow, cells.length);
+      const trunk = new THREE.InstancedMesh(G.trunk[0], this.mats.trunk, cells.length);
+      const crown = new THREE.InstancedMesh(G.crown[0], this.mats.crown, cells.length);
+      const shadow = new THREE.InstancedMesh(G.crown[0], this.mats.shadow, cells.length);
+      const [, ri, rj] = key.split(':').map(Number);
       cells.forEach((k, n) => {
         const i = k % N, j = (k / N) | 0;
         const [x, z] = treePos(i, j);
@@ -194,7 +275,9 @@ export class VegetationView {
       shadow.instanceMatrix = crown.instanceMatrix; shadow.castShadow = shadows; shadow.visible = shadows;
       trunk.computeBoundingSphere(); crown.computeBoundingSphere(); shadow.computeBoundingSphere();
       this.group.add(trunk, crown, shadow);
-      this.batches.push({ sp, trunk, crown, shadow, cells });
+      const b: Batch = { sp, trunk, crown, shadow, cells, cx: (ri + 0.5) * REGION * CELL, cz: (rj + 0.5) * REGION * CELL, lod: -1 };
+      this.setLod(b);
+      this.batches.push(b);
     }
     this.rev = w.rev.trees + w.rev.height * 7;
     this.season = '';
@@ -223,7 +306,7 @@ export class VegetationView {
   /** rochers et massifs fleuris instanciés */
   private buildExtras() {
     for (const e of this.extras) { this.group.remove(e); e.dispose(); }
-    this.extras = [];
+    this.extras = []; this.extraLods = []; this.extraLod = -1;
     const w = this.s.world;
     const rocks: THREE.Matrix4[] = [], bushes: THREE.Matrix4[] = [], bushCol: THREE.Color[] = [], blooms: THREE.Matrix4[] = [], bloomCol: THREE.Color[] = [];
     const q = new THREE.Quaternion(), up = new THREE.Vector3(0, 1, 0);
@@ -251,28 +334,28 @@ export class VegetationView {
         bushCol.push(new THREE.Color('#4E9E3A'));
       }
     }
-    const rockGeo = jitter(new THREE.DodecahedronGeometry(1, 0).toNonIndexed(), 0.4, 3);
-    const rockM = new THREE.InstancedMesh(rockGeo, new THREE.MeshLambertMaterial({ color: '#AEB3B8', flatShading: true }), Math.max(1, rocks.length));
+    // rochers : galets de dessin animé, un gros et un petit accolés, dessus clair et pied dans l'ombre
+    const rockGeos = [0, 1, 2].map((det) => colored(mergeGeometries([lumps(ball(0.95, Math.max(1, det)), 0.16, 3), lumps(ball(0.5, det), 0.16, 8).translate(0.85, -0.25, 0.45)])!, W, 0.12, true));
+    const rockM = new THREE.InstancedMesh(rockGeos[0], new THREE.MeshLambertMaterial({ color: '#BFC6CE', vertexColors: true }), Math.max(1, rocks.length));
     rocks.forEach((m, k) => rockM.setMatrixAt(k, m)); rockM.count = rocks.length; rockM.castShadow = this.quality === 'ultra'; rockM.receiveShadow = true;
-    const bushGeo = jitter(roundNormals(new THREE.IcosahedronGeometry(0.7, 1)).translate(0, 0.45, 0).toNonIndexed(), 0.12, 4, true);
-    const bushM = new THREE.InstancedMesh(bushGeo, new THREE.MeshLambertMaterial({ color: '#FFFFFF' }), Math.max(1, bushes.length));
+    const bushGeos = [0, 1, 2].map((det) => crownOf([[0.62, 0, 0.5, 0, 1, 0.95, 1, 4], [0.45, 0.55, 0.34, 0.15, 1, 0.9, 1, 5], [0.42, -0.5, 0.32, 0.2, 1, 0.9, 1, 6]], det, 0.2));
+    const bushM = new THREE.InstancedMesh(bushGeos[0], new THREE.MeshLambertMaterial({ vertexColors: true }), Math.max(1, bushes.length));
     bushes.forEach((m, k) => { bushM.setMatrixAt(k, m); bushM.setColorAt(k, bushCol[k]); }); bushM.count = bushes.length;
     rockM.computeBoundingSphere(); bushM.computeBoundingSphere();
     this.group.add(rockM, bushM);
     this.extras.push(rockM, bushM);
+    this.extraLods.push({ mesh: rockM, geos: rockGeos }, { mesh: bushM, geos: bushGeos });
     if (blooms.length) {
       // coussin vert commun, fleurs teintées par touffe
-      const cush = colored(jitter(new THREE.IcosahedronGeometry(0.55, 1).scale(1, 0.55, 1).translate(0, 0.2, 0).toNonIndexed(), 0.18, 5, true), new THREE.Color('#4E9E38'), 0.3, true);
-      const fl: THREE.BufferGeometry[] = [];
-      for (let k = 0; k < 9; k++) { const a = k * 2.399, d = 0.12 + Math.sqrt(k / 9) * 0.38; fl.push(new THREE.IcosahedronGeometry(0.1 + (k % 3) * 0.02, 0).translate(Math.cos(a) * d, 0.42 - d * 0.35 + (k % 2) * 0.04, Math.sin(a) * d).toNonIndexed()); }
-      const flGeo = mergeGeometries(fl)!; flGeo.deleteAttribute('uv');
-      if (cush.attributes.uv) cush.deleteAttribute('uv');
-      const base = new THREE.InstancedMesh(cush, new THREE.MeshLambertMaterial({ vertexColors: true }), blooms.length);
-      const head = new THREE.InstancedMesh(flGeo, new THREE.MeshLambertMaterial({ color: '#FFFFFF', emissive: '#FFFFFF', emissiveIntensity: 0.12 }), blooms.length);
+      const cush = [0, 1, 2].map((det) => colored(lumps(ball(0.55, det), 0.12, 5).scale(1, 0.55, 1).translate(0, 0.2, 0), new THREE.Color('#5CB040'), 0.2, true));
+      const heads = [0, 0, 1].map((det) => mergeGeometries(Array.from({ length: 9 }, (_, k) => { const a = k * 2.399, d = 0.12 + Math.sqrt(k / 9) * 0.38; return ball(0.1 + (k % 3) * 0.02, det).translate(Math.cos(a) * d, 0.42 - d * 0.35 + (k % 2) * 0.04, Math.sin(a) * d); }))!);
+      const base = new THREE.InstancedMesh(cush[0], new THREE.MeshLambertMaterial({ vertexColors: true }), blooms.length);
+      const head = new THREE.InstancedMesh(heads[0], new THREE.MeshLambertMaterial({ color: '#FFFFFF', emissive: '#FFFFFF', emissiveIntensity: 0.12 }), blooms.length);
       blooms.forEach((m, k) => { base.setMatrixAt(k, m); head.setMatrixAt(k, m); head.setColorAt(k, bloomCol[k]); });
       base.receiveShadow = true; head.receiveShadow = true;
       base.computeBoundingSphere(); head.computeBoundingSphere();
       this.group.add(base, head); this.extras.push(base, head);
+      this.extraLods.push({ mesh: base, geos: cush }, { mesh: head, geos: heads });
     }
     this.buildWaterDecor();
   }
@@ -322,7 +405,7 @@ export class VegetationView {
       const a = k * 2.1, d = k ? 0.9 : 0;
       lp.push(colored(new THREE.CircleGeometry(0.45 + k * 0.08, 10, 0.3, Math.PI * 2 - 0.6).rotateX(-Math.PI / 2).rotateY(a * 1.7).translate(Math.cos(a) * d, k * 0.005, Math.sin(a) * d).toNonIndexed(), new THREE.Color(k ? '#4FA443' : '#62B84C')));
     }
-    lp.push(colored(new THREE.IcosahedronGeometry(0.16, 0).scale(1, 0.6, 1).translate(0.05, 0.08, 0.02).toNonIndexed(), new THREE.Color('#F2C6D6')));
+    lp.push(colored(ball(0.17, 1).scale(1, 0.6, 1).translate(0.05, 0.08, 0.02).toNonIndexed(), new THREE.Color('#FFB3CF')));
     const padGeo = mergeGeometries(lp.map((g) => { g.deleteAttribute('uv'); return g; }))!;
     const mat = new THREE.MeshLambertMaterial({ vertexColors: true, side: THREE.DoubleSide });
     const mk = (g: THREE.BufferGeometry, list: THREE.Matrix4[]) => {

@@ -1,8 +1,11 @@
 // Page de développement : rendu du moteur sans interface (captures de contrôle visuel).
+import '@fontsource/fredoka/latin-600.css';
+import type * as THREE from 'three';
 import { newGame } from './sim/state';
 import { step } from './sim/tick';
 import { Engine } from './render/engine';
 import { canPlace, placeBuilding } from './sim/editor';
+import { BUILDINGS } from './data/buildings';
 import { planExpansion, applyExpansion } from './sim/expand';
 const q = new URLSearchParams(location.search);
 const s = newGame({ envId: q.get('env') ?? 'campagne', seed: Number(q.get('seed') ?? 42), name: 'Dev', mode: 'career' });
@@ -14,6 +17,18 @@ if (q.get('carts')) {
     if (canPlace(s, 'cartbarn', x, z, 0).ok) ok = placeBuilding(s, 'cartbarn', x, z, 0) === null;
   }
   if (q.get('expand')) { s.mode = 'sandbox'; const p = planExpansion(s); if (typeof p !== 'string') applyExpansion(s, p); }
+}
+if (q.get('day')) s.time.day = Number(q.get('day')); // saison
+// ?place=proshop&lvl=2 : pose un bâtiment près du club-house (contrôle visuel de chaque modèle), à filmer avec &b=proshop
+if (q.get('place')) {
+  s.cash = 1e8;
+  const ch = s.buildings[0], ty = q.get('place') as never;
+  for (let r = 50, ok = s.buildings.some((b) => b.type === ty); r < 320 && !ok; r += 6) for (let a = 0; a < 6.28 && !ok; a += 0.3) {
+    const x = Math.round((ch.x + Math.cos(a) * r) / 2) * 2, z = Math.round((ch.z + Math.sin(a) * r) / 2) * 2;
+    if (canPlace(s, ty, x, z, 0).ok) ok = placeBuilding(s, ty, x, z, 0) === null;
+  }
+  const b = s.buildings.find((x) => x.type === ty), L = BUILDINGS[ty as 'proshop'].levels[Number(q.get('lvl') ?? 1) - 1];
+  if (b && L) { b.level = Number(q.get('lvl') ?? 1); b.w = L.w; b.d = L.d; } else console.error('bâtiment non posé');
 }
 while (s.time.sec < until) step(s, 1);
 // ?clock=22 : avance l'horloge sans simuler (contrôle de l'éclairage de nuit)
@@ -81,3 +96,9 @@ function loop() { if (live) step(s, 1 / 60 * 4);
   if (pose === 'walk') { const a = s.agents.find((x) => x.state === 'frozen'); if (a) { a.z += 0.03; } } e.frame(); n++; if (n === 30) (window as unknown as { ready: boolean }).ready = true; requestAnimationFrame(loop); }
 loop();
 (window as unknown as { S: unknown }).S = s;
+// mesure de charge : triangles et appels de dessin de la dernière image, nombre d'arbres
+(window as unknown as { INFO: unknown }).INFO = () => {
+  const i = (e as unknown as { renderer: THREE.WebGLRenderer }).renderer.info;
+  i.autoReset = false; i.reset(); e.frame(); const r = `arbres ${s.world.trees.reduce((n: number, t: number) => n + (t ? 1 : 0), 0)} tris ${i.render.triangles} calls ${i.render.calls}`; i.autoReset = true;
+  return r;
+};

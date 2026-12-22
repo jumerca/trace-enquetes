@@ -74,7 +74,7 @@ float edge(float v, float t){ float w = max(fwidth(v) * 0.8, 0.004); return smoo
 float band(float v){ float w = fwidth(v); float t = abs(fract(v) - 0.5) * 2.0; float b = clamp((t - 0.5) / max(w * 2.0, 1e-4) + 0.5, 0.0, 1.0); return mix(b, 0.5, smoothstep(0.2, 0.45, w)); }
 // atténuation d'un détail de fréquence f (cycles par mètre) selon la taille du pixel au sol
 float lod(float pxm, float f){ return 1.0 - smoothstep(0.3, 0.65, pxm * f); }
-float h21(vec2 p){ p = fract(p * vec2(123.34, 456.21)); p += dot(p, p + 45.32); return fract(p.x * p.y); }
+float h21(vec2 p){ p = mod(p, 211.0); p = fract(p * vec2(123.34, 456.21)); p += dot(p, p + 45.32); return fract(p.x * p.y); }
 float vn(vec2 p){ vec2 i = floor(p), f = fract(p); f = f*f*(3.0-2.0*f); return mix(mix(h21(i), h21(i+vec2(1,0)), f.x), mix(h21(i+vec2(0,1)), h21(i+vec2(1,1)), f.x), f.y); }`)
         .replace('#include <map_fragment>', `#include <map_fragment>
 {

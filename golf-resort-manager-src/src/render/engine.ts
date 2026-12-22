@@ -6,6 +6,7 @@ import { heightAt, WORLD, PARCEL, CELL, PN } from '../sim/world';
 import { TerrainView } from './terrain';
 import { VegetationView } from './vegetation';
 import { buildingModel, rangeDecor, baseHeight } from './buildings3d';
+import { signMaterial, lightSigns, lightPools, poolMaterial } from './signs';
 import { PeopleView } from './people';
 import { DynamicView } from './dynamic';
 import { CameraRig, CamMode } from './camera';
@@ -19,6 +20,8 @@ import { agentById } from '../sim/state';
 export type Quality = 'eco' | 'balanced' | 'ultra';
 
 export interface Pick { kind: 'agent' | 'building' | 'vehicle' | 'ground'; id?: number; x: number; z: number }
+
+const MOON = new THREE.Color(0.62, 0.76, 1);
 
 export class Engine {
   renderer: THREE.WebGLRenderer;
@@ -38,6 +41,8 @@ export class Engine {
   // vitres bleu ciel lumineuses (dessin animé), éclairées en jaune la nuit
   private glassMat = new THREE.MeshLambertMaterial({ color: '#7CC6E6', emissive: '#FFC870', emissiveIntensity: 0 });
   private bMat = buildingMaterial();
+  private lampMat = new THREE.MeshLambertMaterial({ color: '#FFF1B8', emissive: '#FFD27A', emissiveIntensity: 0.15 });
+  private poolMat = poolMaterial();
   private rain: THREE.LineSegments;
   private snow: THREE.Points;
   private ghost: THREE.Mesh;
@@ -91,16 +96,16 @@ export class Engine {
     this.people = new PeopleView(quality !== 'eco');
     this.dyn = new DynamicView(quality === 'ultra');
     this.scene.add(this.people.group, this.dyn.group, this.bGroup);
-    // pluie et neige autour de la caméra
+    // pluie et neige autour de la caméra (sans profondeur : le trait d'encre les cernait de noir)
     const rp = new Float32Array(1800 * 6);
     for (let i = 0; i < 1800; i++) { const x = Math.random() * 160 - 80, y = Math.random() * 80, z = Math.random() * 160 - 80; rp.set([x, y, z, x + 0.15, y - 1.4, z], i * 6); }
     const rg = new THREE.BufferGeometry(); rg.setAttribute('position', new THREE.BufferAttribute(rp, 3));
-    this.rain = new THREE.LineSegments(rg, new THREE.LineBasicMaterial({ color: '#B9C8D4', transparent: true, opacity: 0.45 }));
+    this.rain = new THREE.LineSegments(rg, new THREE.LineBasicMaterial({ color: '#E6F5FF', transparent: true, opacity: 0.7, depthWrite: false }));
     this.rain.frustumCulled = false; this.rain.visible = false;
     const sp = new Float32Array(1400 * 3);
     for (let i = 0; i < 1400; i++) sp.set([Math.random() * 160 - 80, Math.random() * 70, Math.random() * 160 - 80], i * 3);
     const sg = new THREE.BufferGeometry(); sg.setAttribute('position', new THREE.BufferAttribute(sp, 3));
-    this.snow = new THREE.Points(sg, new THREE.PointsMaterial({ color: '#FFFFFF', size: 0.35, transparent: true, opacity: 0.9 }));
+    this.snow = new THREE.Points(sg, new THREE.PointsMaterial({ color: '#FFFFFF', size: 0.4, transparent: true, opacity: 0.95, depthWrite: false }));
     this.snow.frustumCulled = false; this.snow.visible = false;
     this.scene.add(this.rain, this.snow);
     this.ghost = new THREE.Mesh(new THREE.BoxGeometry(1, 1, 1), new THREE.MeshBasicMaterial({ color: '#16A36D', transparent: true, opacity: 0.42, depthWrite: false }));
@@ -151,8 +156,10 @@ export class Engine {
 
   private makeBuilding(b: Building) {
     const g = new THREE.Group();
-    const { solid, glass } = buildingModel(b, this.envId, this.s);
+    const { solid, glass, labels, lamps, pools } = buildingModel(b, this.envId, this.s);
     const m = new THREE.Mesh(solid, this.bMat); m.castShadow = this.quality !== 'eco'; m.receiveShadow = true; g.add(m);
+    for (const l of labels) { const p = new THREE.Mesh(new THREE.PlaneGeometry(l.w, l.h), signMaterial(l)); p.applyMatrix4(l.m); p.receiveShadow = true; g.add(p); }
+    if (lamps) { g.add(new THREE.Mesh(lamps, this.lampMat)); const lp = lightPools(pools, this.poolMat); lp.position.y = 0.3; g.add(lp); }
     if (glass) { const gm = new THREE.Mesh(glass, this.glassMat); g.add(gm); }
     // socle maçonné pour les terrains en pente
     if (!b.walkable) {
@@ -272,7 +279,7 @@ export class Engine {
       if (Math.abs(ck - this.lastTex.cond) > 0.4) { this.terrain.refreshHealth(); this.lastTex.cond = ck; }
     }
     mark('terrain');
-    this.veg.update(this.rig.dist);
+    this.veg.update(this.rig.dist, this.rig.target.x, this.rig.target.z);
     this.syncBuildings();
     mark('veg+bld');
     this.terrain.uniforms.uTime.value = this.realT;
@@ -327,13 +334,14 @@ export class Engine {
   private lighting() {
     const s = this.s;
     const h = s.time.sec / 3600;
-    const { rise, set } = sunTimes(s.time.day);
+    // jour « de jeu » : le domaine ouvre toujours à la lumière du matin, même en hiver (la simulation garde les vraies heures)
+    const sunT = sunTimes(s.time.day), rise = Math.min(sunT.rise, 6.4), set = Math.max(sunT.set, 19.6);
     const dayT = (h - rise) / (set - rise);
     const elev = Math.sin(Math.max(-0.15, Math.min(1.15, dayT)) * Math.PI) * 0.95;
     const az = Math.PI * (0.15 + dayT * 0.7);
     const c = currentConditions(s);
     const overcast = c.kind === 'rain' || c.kind === 'storm' || c.kind === 'snow' ? 0.45 : c.kind === 'cloud' || c.kind === 'fog' ? 0.72 : 1;
-    const day = Math.max(0, Math.min(1, elev * 4.5 + 0.42));
+    const day = Math.max(0, Math.min(1, elev * 5 + 0.62));
     // soleil « de studio » toujours assez haut : ombres courtes et propres sous les objets, à toute heure
     const le = Math.max(0.08, 0.66 + Math.max(0, elev) * 0.42);
     const sd = new THREE.Vector3(Math.cos(az) * Math.cos(le), Math.sin(le), Math.sin(az) * Math.cos(le) * 0.6 + 0.3).normalize();
@@ -350,9 +358,11 @@ export class Engine {
     if (sc.right !== span) { sc.left = -span; sc.right = span; sc.top = span; sc.bottom = -span; sc.near = 100; sc.far = 2200; sc.updateProjectionMatrix(); }
     const warm = Math.max(0, 1 - elev * 2.5);
     this.sun.color.setRGB(1, 0.93 - warm * 0.25, 0.82 - warm * 0.4);
-    this.sun.intensity = 2.3 * day * overcast;
-    this.hemi.intensity = 0.45 + 1.25 * day * (0.65 + overcast * 0.35);
-    this.hemi.color.setRGB(0.8 + 0.1 * day, 0.88, 0.98);
+    // nuit de dessin animé : clair de lune bleuté, on voit toujours son domaine
+    this.sun.color.lerp(MOON, 1 - day);
+    this.sun.intensity = 2.3 * day * overcast + 0.7 * (1 - day);
+    this.hemi.intensity = 1.15 + 0.55 * day * (0.65 + overcast * 0.35);
+    this.hemi.color.setRGB(0.5 + 0.4 * day, 0.66 + 0.22 * day, 0.98);
     const env = envById(this.envId);
     const fogC = new THREE.Color(env.palette.fog).multiplyScalar(0.25 + 0.75 * day);
     if (overcast < 1) fogC.lerp(new THREE.Color('#9AA4AA').multiplyScalar(0.3 + 0.7 * day), 0.6);
@@ -370,6 +380,10 @@ export class Engine {
     this.skyMat.uniforms.sunCol.value.setRGB(1, 0.9 - warm * 0.3, 0.7 - warm * 0.4).multiplyScalar(overcast > 0.9 ? 1 : 0.2);
     this.sky.position.copy(this.rig.cam.position);
     this.glassMat.emissiveIntensity = Math.max(0, 1 - day * 1.6) * 1.4;
+    const night = Math.max(0, 1 - day * 1.6);
+    lightSigns(night);
+    this.lampMat.emissiveIntensity = 0.15 + night * 1.6;
+    this.poolMat.opacity = night * 0.55; this.poolMat.visible = night > 0.02;
     const wm = this.terrain.waterMat;
     wm.uniforms.uSun.value.copy(sd); wm.uniforms.uLight.value = 0.35 + 0.65 * day * (0.5 + overcast * 0.5);
     wm.uniforms.uSky.value.copy(top).lerp(fogC, 0.5);
