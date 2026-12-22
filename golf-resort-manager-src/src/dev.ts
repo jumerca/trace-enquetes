@@ -96,6 +96,7 @@ function loop() { if (live) step(s, 1 / 60 * 4);
   if (pose === 'walk') { const a = s.agents.find((x) => x.state === 'frozen'); if (a) { a.z += 0.03; } } e.frame(); n++; if (n === 30) (window as unknown as { ready: boolean }).ready = true; requestAnimationFrame(loop); }
 loop();
 (window as unknown as { S: unknown }).S = s;
+(window as unknown as { RIG: unknown }).RIG = r; // contrôle de la stabilité de la caméra
 // mesure de charge : triangles et appels de dessin de la dernière image, nombre d'arbres
 (window as unknown as { INFO: unknown }).INFO = () => {
   const i = (e as unknown as { renderer: THREE.WebGLRenderer }).renderer.info;

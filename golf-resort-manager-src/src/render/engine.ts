@@ -245,6 +245,7 @@ export class Engine {
     this.adaptResolution(rawDt);
     if (this.fpsAcc > 1) { this.fps = Math.round(this.fpsN / this.fpsAcc); this.fpsAcc = 0; this.fpsN = 0; }
     // suivi
+    let air = 0;
     if (this.follow) {
       const p = this.followPos();
       if (p) {
@@ -256,10 +257,11 @@ export class Engine {
           if (r.mode === 'side' && aim) { r.goal.yaw = Math.atan2(-aim[1], aim[0]); r.goal.pitch = 0.18; r.goal.dist = 14; }
           if (r.mode === 'aerial') { const h = this.followHole(); if (h) { r.goal.target.set((h.tee[0] + h.green[0]) / 2, 0, (h.tee[1] + h.green[1]) / 2); r.goal.pitch = 1.35; r.goal.dist = Math.max(180, Math.hypot(h.green[0] - h.tee[0], h.green[1] - h.tee[1]) * 1.5); } }
           if (r.mode === 'green') { const h = this.followHole(); if (h) { r.goal.target.set(h.pin[0], 0, h.pin[1]); r.goal.pitch = 0.42; r.goal.dist = 32; } }
-          if (r.mode === 'tv' && this.dyn.followedBall) { r.goal.target.set(this.dyn.followedBall.x, this.dyn.followedBall.y * 0.4, this.dyn.followedBall.z); r.goal.dist = Math.max(40, r.goal.dist); }
+          if (r.mode === 'tv' && this.dyn.followedBall) { const b = this.dyn.followedBall; r.goal.target.set(b.x, 0, b.z); air = Math.max(0, b.y - heightAt(s.world, b.x, b.z)) * 0.4; r.goal.dist = Math.max(40, r.goal.dist); }
         }
       } else this.follow = null;
     }
+    this.rig.air = air;
     this.rig.lift = this.follow || this.rig.dist < 20 ? 1.0 : 0.4;
     const P = Engine.prof, T = P ? () => performance.now() : () => 0;
     let t0 = T();

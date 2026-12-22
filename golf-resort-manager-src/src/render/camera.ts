@@ -26,6 +26,10 @@ export class CameraRig {
   mode: CamMode = 'free';
   /** hauteur visée au-dessus du sol (vues rapprochées des joueurs) */
   lift = 0;
+  /** hauteur ajoutée pour accompagner une balle en vol (vue TV) */
+  air = 0;
+  /** faux tant que la caméra n'a pas été posée une première fois sur le relief */
+  private placed = false;
   groundAt: (x: number, z: number) => number = () => 0;
   onTap: (x: number, y: number) => void = () => undefined;
   onHover: (x: number, y: number) => void = () => undefined;
@@ -156,13 +160,16 @@ export class CameraRig {
     // vue de gestion : inclinaison bornée pour garder l'effet maquette (les vues de suivi restent libres)
     if (this.mode === 'free' && this.goal.dist > 45) this.goal.pitch = Math.max(0.5, Math.min(1.25, this.goal.pitch));
     const k = 1 - Math.exp(-dt * 9);
-    this.target.lerp(this.goal.target, k);
+    // seuls x et z suivent la cible demandée : l'altitude vient uniquement du sol. (L'attirer aussi vers goal.target.y,
+    // souvent nul, faisait trembler l'image dès que le terrain était haut.)
+    this.target.x += (this.goal.target.x - this.target.x) * k;
+    this.target.z += (this.goal.target.z - this.target.z) * k;
     this.yaw += (this.goal.yaw - this.yaw) * k;
     this.pitch += (this.goal.pitch - this.pitch) * k;
     this.dist += (this.goal.dist - this.dist) * k;
-    const gy = this.groundAt(this.target.x, this.target.z) + this.lift * Math.max(0, 1 - this.dist / 60);
-    this.target.y += (gy - this.target.y) * k;
-    if (Math.abs(gy - this.target.y) > 12) this.target.y = gy;
+    const gy = this.groundAt(this.target.x, this.target.z) + this.lift * Math.max(0, 1 - this.dist / 60) + this.air;
+    if (this.placed) this.target.y += (gy - this.target.y) * k;
+    else { this.target.y = gy; this.placed = true; }
     // focale : longue (quasi isométrique) en vue de gestion, normale de près et dans les vues « caméra »
     const close = this.mode === 'behind' || this.mode === 'side' || this.mode === 'tv' || this.mode === 'green';
     const u = close ? 1 : Math.max(0, Math.min(1, (70 - this.dist) / 45));
