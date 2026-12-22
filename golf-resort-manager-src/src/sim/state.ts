@@ -108,6 +108,8 @@ export interface Prices {
 export interface Settings { irrigation: number; maintenance: number; greenSpeed: number; pinChange: boolean; marketing: Record<string, boolean> }
 
 export interface GameState {
+  /** parvis et allées de la 0.13 déjà tracés (les parties plus anciennes sont remises en état à la reprise) */
+  paved?: boolean;
   schema: number;
   careerId?: string;
   version: string;
@@ -216,7 +218,7 @@ export function newGame(o: NewGameOptions): GameState {
     reputation: 40, satisfaction: 65, stats: [],
     today: { visitors: 0, rounds: 0, members: 0, turnedAway: 0, satSum: 0, satN: 0, waitSum: 0, waitN: 0, rev: 0, exp: 0, schedule: [], lastStart: -1e9, opened: false },
     reviews: [], tournaments: [], messages: [], candidates: [], nextId: 1000, bankruptDays: 0,
-    holeStats: {}, prestige: 0, rngState: o.seed ^ 0xabcdef, wetness: 0.2, snowCover: 0,
+    holeStats: {}, prestige: 0, rngState: o.seed ^ 0xabcdef, wetness: 0.2, snowCover: 0, paved: true,
   };
   addBuilding(s, 'clubhouse', L.clubhouse.x, L.clubhouse.z, 0);
   addBuilding(s, 'parking', L.parking.x, L.parking.z, 0);

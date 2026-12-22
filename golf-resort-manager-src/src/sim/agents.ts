@@ -1,5 +1,6 @@
 // Personnages autonomes : arrivée en voiture, stationnement, accueil, practice, putting, départ du trou n°1,
 // bar, boutique, restaurant, retour au parking ; satisfaction et avis à la sortie.
+import { plazaSpots } from './garden';
 import { Rng, clamp } from '../core/rng';
 import type { P2 } from './course';
 import { courseHoles, golferById, nextId, msg } from './state';
@@ -238,6 +239,7 @@ export function updateGolferAgent(s: GameState, a: Agent, dt: number) {
       return;
     }
     case 'shop': a.timer -= dt; if (a.timer <= 0) afterRound(s, a, g, 'shop'); return;
+    case 'plaza': a.timer -= dt; if (a.timer <= 0) { a.seat = undefined; afterRound(s, a, g, 'plaza'); } return;
     case 'wait_car': {
       const mates = s.agents.filter((m) => m.group === a.group && m.id !== a.id);
       if (mates.every((m) => m.state === 'wait_car' || m.state === 'gone')) leave(s, a);
@@ -290,6 +292,13 @@ function onArrive(s: GameState, a: Agent, g: Golfer) {
       a.timer = r.range(4, 9) * 60; a.anim = 'hidden';
       const lvl = findB(s, 'proshop')?.level ?? 1;
       if (r.chance(0.55 / s.prices.shop)) { const v = r.range(12, 90) * (g.budget / 60) * s.prices.shop * (lvl === 2 ? 1.4 : 1); earn(s, 'shop', v); a.spent += v; }
+      break;
+    }
+    case 'plaza': {
+      // la partie se commente encore un moment au bord de la fontaine
+      const ch = findB(s, 'clubhouse'), sp = ch && a.seat !== undefined ? plazaSpots(s.world, ch, s.buildings.filter((b) => b !== ch))[a.seat - 2000] : undefined;
+      a.timer = r.range(5, 12) * 60; a.anim = sp?.sit ? 'sit' : 'idle';
+      if (sp) { a.x = sp.p[0]; a.z = sp.p[1]; a.yaw = sp.yaw; }
       break;
     }
     case 'to_car_done': a.state = 'wait_car'; a.anim = 'hidden'; break;
@@ -350,7 +359,7 @@ export function postRound(s: GameState, a: Agent) {
 
 function afterRound(s: GameState, a: Agent, _g: Golfer, from: string) {
   const ch = findB(s, 'clubhouse'), br = findB(s, 'brasserie'), ps = findB(s, 'proshop');
-  const order = ['course', 'bar', 'restaurant', 'shop'];
+  const order = ['course', 'bar', 'restaurant', 'shop', 'plaza'];
   const idx = order.indexOf(from);
   const hour = s.time.sec / 3600;
   for (let i = idx + 1; i < order.length; i++) {
@@ -369,6 +378,13 @@ function afterRound(s: GameState, a: Agent, _g: Golfer, from: string) {
       if (free >= 0) { a.seat = free + 1000; walkTo(s, a, seats[free].p, 'restaurant'); return; }
     }
     if (step === 'shop' && a.plan!.shop && ps) { walkTo(s, a, door(ps), 'shop'); return; }
+  }
+  // une partie sur deux s'attarde sur le parvis
+  if (from !== 'plaza' && ch && (a.group ?? a.id) % 2 === 0) {
+    const spots = plazaSpots(s.world, ch, s.buildings.filter((b) => b !== ch));
+    const used = new Set(s.agents.filter((x) => x.seat !== undefined && x.seat >= 2000).map((x) => x.seat! - 2000));
+    const free = spots.findIndex((_, k) => !used.has(k));
+    if (free >= 0) { a.seat = free + 2000; walkTo(s, a, spots[free].p, 'plaza'); return; }
   }
   // retour à la voiture
   const v = s.vehicles.find((x) => x.group === a.group && x.kind === 'car');

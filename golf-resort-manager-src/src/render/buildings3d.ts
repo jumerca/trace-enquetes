@@ -29,7 +29,7 @@ export interface SignLabel { text: string; icon: SignIcon; color: string; w: num
 /** mobilier de terrasse : couleurs gaies */
 const SEATS = ['#FF8A4C', '#35B5C6', '#F7C340', '#6DBF62'];
 
-class Builder {
+export class Builder {
   labels: SignLabel[] = [];
   /** globes de lampes (allumés la nuit) et leur position au sol, avec le rayon éclairé */
   lampG: THREE.BufferGeometry[] = [];

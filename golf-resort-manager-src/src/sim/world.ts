@@ -243,7 +243,15 @@ export function walkCost(w: World, i: number, j: number) {
 /** version de la grille d'occupation (bâtiments), pour les caches de navigation */
 export const occVersion = new WeakMap<World, number>();
 
-export function rebuildOcc(w: World, buildings: { id: number; x: number; z: number; w: number; d: number; rot: number; walkable?: boolean }[]) {
+/** fontaine du parvis, entre le club-house et le parking : face à l'entrée au départ, puis à côté d'elle quand les
+ *  agrandissements réduisent la place (11 m entre les deux bâtiments au plus juste), pour ne jamais barrer la porte */
+export function fountainOf(b: Footprint & { type?: string; level?: number }) {
+  if (b.type !== 'clubhouse') return null;
+  const L = b.level ?? 1, t = (b.rot * Math.PI) / 2, lx = [0, -9.5, -11.5][L - 1] ?? 0, lz = b.d / 2 + ([7.5, 6.2, 5.5][L - 1] ?? 7.5);
+  return { lx, lz, x: b.x + lx * Math.cos(t) + lz * Math.sin(t), z: b.z - lx * Math.sin(t) + lz * Math.cos(t), r: 2.5 + 0.15 * L };
+}
+
+export function rebuildOcc(w: World, buildings: (Footprint & { id: number; walkable?: boolean; type?: string; level?: number })[]) {
   occVersion.set(w, (occVersion.get(w) ?? 0) + 1);
   w.occ.fill(-1);
   for (const b of buildings) {
@@ -252,5 +260,11 @@ export function rebuildOcc(w: World, buildings: { id: number; x: number; z: numb
     const i0 = Math.max(0, Math.floor((b.x - hw) / CELL)), i1 = Math.min(N - 1, Math.floor((b.x + hw - 0.01) / CELL));
     const j0 = Math.max(0, Math.floor((b.z - hd) / CELL)), j1 = Math.min(N - 1, Math.floor((b.z + hd - 0.01) / CELL));
     for (let j = j0; j <= j1; j++) for (let i = i0; i <= i1; i++) w.occ[j * N + i] = b.id;
+  }
+  // la fontaine fait partie du club-house : on marche autour et on ne bâtit pas dessus
+  for (const b of buildings) {
+    const f = fountainOf(b); if (!f || buildings.some((o) => o !== b && footprintGap(o, { x: f.x, z: f.z, w: f.r * 2, d: f.r * 2, rot: 0 }) < 0.4)) continue;
+    for (let j = Math.floor((f.z - f.r) / CELL); j <= Math.floor((f.z + f.r) / CELL); j++) for (let i = Math.floor((f.x - f.r) / CELL); i <= Math.floor((f.x + f.r) / CELL); i++)
+      if (i >= 0 && j >= 0 && i < N && j < N && w.occ[j * N + i] < 0 && Math.hypot((i + 0.5) * CELL - f.x, (j + 0.5) * CELL - f.z) < f.r + 0.7) w.occ[j * N + i] = b.id;
   }
 }

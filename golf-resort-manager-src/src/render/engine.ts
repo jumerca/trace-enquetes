@@ -6,6 +6,8 @@ import { heightAt, WORLD, PARCEL, CELL, PN } from '../sim/world';
 import { TerrainView } from './terrain';
 import { VegetationView } from './vegetation';
 import { buildingModel, rangeDecor, baseHeight } from './buildings3d';
+import { gardenModel } from './garden3d';
+import { gardenOf } from '../sim/garden';
 import { signMaterial, lightSigns, lightPools, poolMaterial } from './signs';
 import { PeopleView } from './people';
 import { DynamicView } from './dynamic';
@@ -130,6 +132,8 @@ export class Engine {
     if (this.veg) this.scene.remove(this.veg.group);
     for (const [, b] of this.bMeshes) this.bGroup.remove(b.obj);
     this.bMeshes.clear();
+    for (const [, g] of this.gardens) if (g.obj) this.dropGarden(g.obj);
+    this.gardens.clear(); this.gardenKey = '';
     this.terrain = new TerrainView(s, this.quality);
     this.veg = new VegetationView(s, this.quality);
     this.scene.add(this.terrain.group, this.veg.group);
@@ -152,7 +156,38 @@ export class Engine {
       this.bMeshes.set(b.id, { key, obj: this.makeBuilding(b) });
     }
     for (const [id, b] of this.bMeshes) if (!seen.has(id)) { this.bGroup.remove(b.obj); this.bMeshes.delete(id); }
+    this.syncGardens();
   }
+
+  /** décor des abords : recalculé si le sol, les arbres ou les bâtiments changent, reconstruit seulement s'il diffère */
+  private gardens = new Map<number, { sig: string; obj: THREE.Group | null }>();
+  private gardenKey = '';
+  private syncGardens() {
+    const s = this.s, R = s.world.rev;
+    const key = `${R.surf}:${R.height}:${R.water}:${R.trees}:${R.owned}:${s.buildings.map((b) => `${b.id}.${b.level}.${b.x}.${b.z}`).join()}`;
+    if (key === this.gardenKey) return;
+    this.gardenKey = key;
+    const seen = new Set<number>();
+    for (const b of s.buildings) {
+      seen.add(b.id);
+      const items = gardenOf(s.world, b, s.buildings.filter((o) => o !== b)), sig = items.map((i) => `${i.kind}${i.x.toFixed(1)},${i.z.toFixed(1)},${i.y.toFixed(2)},${i.size}`).join('|');
+      const cur = this.gardens.get(b.id);
+      if (cur && cur.sig === sig) continue;
+      if (cur?.obj) this.dropGarden(cur.obj);
+      const g = gardenModel(items, this.envId, this.quality !== 'eco');
+      let obj: THREE.Group | null = null;
+      if (g) {
+        obj = new THREE.Group(); obj.position.copy(g.origin);
+        const m = new THREE.Mesh(g.solid, this.bMat); m.castShadow = this.quality !== 'eco'; m.receiveShadow = true; obj.add(m);
+        if (g.lamps) { obj.add(new THREE.Mesh(g.lamps, this.lampMat)); const lp = lightPools(g.pools, this.poolMat); lp.position.y = 0.3; obj.add(lp); }
+        obj.userData.building = b.id;
+        this.bGroup.add(obj);
+      }
+      this.gardens.set(b.id, { sig, obj });
+    }
+    for (const [id, g] of this.gardens) if (!seen.has(id)) { if (g.obj) this.dropGarden(g.obj); this.gardens.delete(id); }
+  }
+  private dropGarden(o: THREE.Group) { this.bGroup.remove(o); o.traverse((c) => { if (c instanceof THREE.Mesh) c.geometry.dispose(); }); }
 
   private makeBuilding(b: Building) {
     const g = new THREE.Group();

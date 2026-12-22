@@ -14,7 +14,7 @@ export function toWorld(b: Building, lx: number, lz: number): P2 {
 /** orientation monde (yaw, angle autour de Y) d'une direction locale +z */
 export const yawOf = (b: Building) => (b.rot * Math.PI) / 2;
 
-export const door = (b: Building): P2 => toWorld(b, b.type === 'clubhouse' ? -b.w * 0.18 : 0, b.d / 2 + 2.2);
+export const door = (b: Building): P2 => toWorld(b, 0, b.d / 2 + 2.2);
 
 export function parkingSpots(b: Building): { p: P2; yaw: number }[] {
   const cap = BUILDINGS.parking.levels[b.level - 1].capacity;
@@ -50,7 +50,7 @@ export function terraceSeats(b: Building): { p: P2; yaw: number }[] {
 }
 
 export const barCounter = (b: Building): P2 => toWorld(b, b.w * 0.25, -b.d / 2 - 1.4);
-export const porch = (b: Building): P2 => toWorld(b, -b.w * 0.18 + 2.2, b.d / 2 + 1.2);
+export const porch = (b: Building): P2 => toWorld(b, 2.2, b.d / 2 + 1.2);
 export const vehicleBay = (b: Building, i: number): P2 => toWorld(b, -b.w / 2 + 3 + i * 4.5, b.d / 2 + 5.5);
 
 export function puttingSpots(b: Building): P2[] {

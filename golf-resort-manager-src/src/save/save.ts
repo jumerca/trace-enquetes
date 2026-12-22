@@ -5,6 +5,8 @@ import type { GameState } from '../sim/state';
 import { SCHEMA } from '../sim/state';
 import { createWorld, rebuildOcc, clearTreesAround, levelPad, padBump } from '../sim/world';
 import { migrate } from './migrate';
+import { linkHub, paveHub, plaza } from '../sim/garden';
+import { mendPaths } from '../sim/course';
 
 const DB = 'golf-resort-manager';
 const STORE = 'saves';
@@ -59,6 +61,16 @@ export function deserialize(json: string): GameState {
   rebuildOcc(s.world, s.buildings);
   // parties d'avant la 0.12.3 : des arbres pouvaient pousser dans les bâtiments et le sol bosselé cachait les lignes du parking
   for (const b of s.buildings) { clearTreesAround(s.world, b, 0); if (padBump(s.world, b) > 0.25) levelPad(s.world, b); }
+  // parties d'avant la 0.13 : parvis, tour du club-house et allées reliées, une seule fois
+  if (!s.paved) {
+    const ch = s.buildings.find((b) => b.type === 'clubhouse');
+    if (ch) {
+      paveHub(s.world, ch);
+      linkHub(s.world, ch, s.buildings.filter((b) => b.type === 'putting' || b.type === 'practice' || b.type === 'barn'));
+      mendPaths(s.world, s.holes, plaza(ch));
+    }
+    s.paved = true;
+  }
   return s;
 }
 

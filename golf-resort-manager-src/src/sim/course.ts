@@ -181,13 +181,16 @@ export function greenSide(h: Hole): P2 {
 export function layPaths(w: World, holes: Hole[], start: P2, end: P2) {
   let prev = start;
   for (const h of holes) {
-    const back = teeBoxes(h)[0];
-    h.side = sideOf(back.c, back.dir, prev);
-    const f = teeFurniture(h);
-    paintPath(w, prev, f.pathIn);
-    const gs = greenSide(h);
-    paintPath(w, f.pathIn, gs);
-    prev = gs;
+    // l'allée passe du côté du départ qui donne le trajet le plus direct (pas de boucle autour des départs)
+    let best: { side: 1 | -1; len: number; legs: P2[][]; gs: P2 } | null = null;
+    for (const side of [1, -1] as const) {
+      h.side = side;
+      const f = teeFurniture(h), gs = greenSide(h), a = routeAround(w, prev, f.pathIn), b = routeAround(w, f.pathIn, gs);
+      if (!best || a.cost + b.cost < best.len) best = { side, len: a.cost + b.cost, legs: [a.pts, b.pts], gs };
+    }
+    h.side = best!.side;
+    for (const leg of best!.legs) drawPath(w, leg);
+    prev = best!.gs;
   }
   paintPath(w, prev, end);
 }
@@ -346,8 +349,20 @@ function paintRect(w: World, x: number, z: number, dir: P2, hl: number, hw: numb
 }
 
 /** allée de voiturettes : itinéraire qui contourne fairways, greens, départs et bunkers, puis lissé en courbes douces */
-export function paintPath(w: World, a: P2, b: P2, width = 3.4) {
-  const pts = routeAround(w, a, b);
+export function paintPath(w: World, a: P2, b: P2, width = 3.4, over: Surf[] = []) { drawPath(w, routeAround(w, a, b, over).pts, width, over); }
+
+/** comble les trous d'un réseau existant sans déplacer le mobilier des départs : les allées déjà tracées servent de guide */
+export function mendPaths(w: World, holes: Hole[], start: P2) {
+  let prev = start;
+  for (const h of holes) {
+    const inn = teeFurniture(h).pathIn, gs = greenSide(h);
+    for (const [a, b] of [[prev, inn], [inn, gs]]) paintPath(w, a, b, 3.4, [Surf.Fringe]); // une ancienne allée peut frôler un green
+    prev = gs;
+  }
+}
+
+/** peint une allée le long d'une ligne ; `over` : surfaces qu'elle a exceptionnellement le droit de recouvrir */
+export function drawPath(w: World, pts: P2[], width = 3.4, over: Surf[] = []) {
   // lissage de Chaikin
   let pl = pts;
   for (let it = 0; it < 3; it++) {
@@ -359,7 +374,8 @@ export function paintPath(w: World, a: P2, b: P2, width = 3.4) {
     out.push(pl[pl.length - 1]);
     pl = out;
   }
-  const only = [Surf.Meadow, Surf.Rough, Surf.Forest, Surf.Flowers, Surf.DeepRough, Surf.Rock];
+  // le fairway n'est traversé que faute d'autre passage : l'allée y continue au lieu de s'arrêter dans l'herbe
+  const only = [Surf.Meadow, Surf.Rough, Surf.Forest, Surf.Flowers, Surf.DeepRough, Surf.Rock, Surf.Sand, Surf.Fairway, ...over];
   for (let i = 0; i < pl.length - 1; i++) {
     const p = pl[i], q = pl[i + 1], L = Math.hypot(q[0] - p[0], q[1] - p[1]);
     for (let d = 0; d <= L; d += 0.8) {
@@ -373,7 +389,7 @@ export function paintPath(w: World, a: P2, b: P2, width = 3.4) {
 }
 
 /** A* sur la grille de 4 m : les surfaces de jeu coûtent cher à traverser, l'eau et les bâtiments sont interdits */
-function routeAround(w: World, a: P2, b: P2): P2[] {
+function routeAround(w: World, a: P2, b: P2, over: Surf[] = []): { pts: P2[]; cost: number } {
   const ia = Math.floor(a[0] / CELL), ja = Math.floor(a[1] / CELL), ib = Math.floor(b[0] / CELL), jb = Math.floor(b[1] / CELL);
   const lo = [Math.max(0, Math.min(ia, ib) - 30), Math.max(0, Math.min(ja, jb) - 30)], hi = [Math.min(N - 1, Math.max(ia, ib) + 30), Math.min(N - 1, Math.max(ja, jb) + 30)];
   const W = hi[0] - lo[0] + 1, H = hi[1] - lo[1] + 1;
@@ -383,19 +399,22 @@ function routeAround(w: World, a: P2, b: P2): P2[] {
   const cost = (i: number, j: number) => { const q = (j - lo[1]) * W + (i - lo[0]); return memo[q] >= 0 ? memo[q] : (memo[q] = cellCost(i, j)); };
   const cellCost = (i: number, j: number) => {
     const k = j * N + i;
-    if (w.occ[k] >= 0) return Infinity;
+    if (w.occ[k] >= 0) return (i === ia && j === ja) || (i === ib && j === jb) ? 1 : Infinity;
     if (w.water[k] !== NO_WATER) return isBridge(w, i, j) ? 0.6 : 26; // passerelle : franchissement court privilégié
     const sf = w.surf[(j * 2 + 1) * SN + i * 2 + 1];
     if (sf === Surf.Path) return 0.6;
-    if (sf === Surf.Green || sf === Surf.Tee || sf === Surf.Bunker || sf === Surf.Fringe) return 40;
-    if (sf === Surf.Fairway) return 14;
-    if (sf === Surf.Road || sf === Surf.Parking) return 0.8;
+    if (sf === Surf.Green || sf === Surf.Tee || sf === Surf.Bunker || sf === Surf.Fringe) return 220; // rien n'y serait peint : l'allée s'y couperait
+    // une case de 4 m couvre quatre cases de surface : un bunker qui n'en occupe qu'un coin compte aussi
+    for (const q of [j * 2 * SN + i * 2, j * 2 * SN + i * 2 + 1, (j * 2 + 1) * SN + i * 2]) if (w.surf[q] === Surf.Bunker || w.surf[q] === Surf.Tee || w.surf[q] === Surf.Green) return 60;
+    if (sf === Surf.Fairway || (sf === Surf.Range && !over.includes(sf))) return 34;
+    if (sf === Surf.Road || sf === Surf.Parking) return 5; // la route se traverse, l'allée ne la longe pas
     // l'allée se tient à distance des surfaces de jeu (hors de la ligne de jeu)
     let near = 0;
-    for (let b = -2; b <= 2 && !near; b += 2) for (let a = -2; a <= 2; a += 2) {
+    for (let b = -2; b <= 2; b += 2) for (let a = -2; a <= 2; a += 2) {
       const q = (Math.min(SN - 1, Math.max(0, (j + b) * 2 + 1))) * SN + Math.min(SN - 1, Math.max(0, (i + a) * 2 + 1));
       const t = w.surf[q];
-      if (t === Surf.Fairway || t === Surf.Green || t === Surf.Tee || t === Surf.Bunker || t === Surf.Fringe) { near = 1; break; }
+      if (t === Surf.Green || t === Surf.Tee || t === Surf.Bunker || t === Surf.Fringe) near = 3;
+      else if (t === Surf.Fairway) near = Math.max(near, 1);
     }
     return (w.trees[k] ? 4 : 1.2) + near * 2.5;
   };
@@ -404,7 +423,7 @@ function routeAround(w: World, a: P2, b: P2): P2[] {
   const push = (k: number, f: number) => { open.push([f, k]); let i = open.length - 1; while (i > 0) { const p = (i - 1) >> 1; if (open[p][0] <= f) break; [open[i], open[p]] = [open[p], open[i]]; i = p; } };
   const pop = () => { const top = open[0]; const last = open.pop()!; if (open.length) { open[0] = last; let i = 0; for (;;) { const l = 2 * i + 1, r = l + 1; let m = i; if (l < open.length && open[l][0] < open[m][0]) m = l; if (r < open.length && open[r][0] < open[m][0]) m = r; if (m === i) break; [open[i], open[m]] = [open[m], open[i]]; i = m; } } return top; };
   const s0 = idx(ia, ja), t0 = idx(ib, jb);
-  if (s0 < 0 || t0 < 0 || s0 >= W * H || t0 >= W * H) return [a, b];
+  if (s0 < 0 || t0 < 0 || s0 >= W * H || t0 >= W * H) return { pts: [a, b], cost: 1e6 };
   g[s0] = 0; push(s0, 0);
   let it = 0;
   while (open.length && it++ < 40000) {
@@ -421,7 +440,7 @@ function routeAround(w: World, a: P2, b: P2): P2[] {
       if (ng < g[nk]) { g[nk] = ng; came[nk] = k; push(nk, ng + Math.hypot(ni - ib, nj - jb) * 0.6); }
     }
   }
-  if (!done[t0]) return [a, b];
+  if (!done[t0]) return { pts: [a, b], cost: 1e6 };
   const cells: P2[] = [];
   for (let k = t0; k !== -1; k = came[k]) cells.push([((k % W) + lo[0] + 0.5) * CELL, (Math.floor(k / W) + lo[1] + 0.5) * CELL]);
   cells.reverse();
@@ -429,7 +448,7 @@ function routeAround(w: World, a: P2, b: P2): P2[] {
   const out: P2[] = [a];
   for (let i = 2; i < cells.length - 2; i += 3) out.push(cells[i]);
   out.push(b);
-  return out;
+  return { pts: out, cost: g[t0] };
 }
 
 export const sub = (a: P2, b: P2): P2 => [a[0] - b[0], a[1] - b[1]];

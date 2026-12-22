@@ -1,10 +1,11 @@
 // Implantation automatique du domaine de départ : club-house, parking, practice et parcours de 9 trous.
 import { Rng } from '../core/rng';
 import { Surf } from './surfaces';
-import { World, ownedAt, waterAt, heightAt, NO_WATER, inWorld, sculpt, paintCircle, submerged, reopenWater } from './world';
+import { World, ownedAt, waterAt, heightAt, NO_WATER, inWorld, sculpt, paintCircle, submerged, reopenWater, rebuildOcc } from './world';
+import { siteOf, paveHub, linkHub, plaza } from './garden';
 import { slope, RoadInfo } from './terrain';
 import { plantParkland, layPaths } from './course';
-import { Hole, P2, paintHole, paintPath, polyLen, pointAlong, newCondition, dist, clearTrees, paintBlob, autoPar } from './course';
+import { Hole, P2, paintHole, polyLen, pointAlong, newCondition, dist, clearTrees, paintBlob, autoPar } from './course';
 
 export interface Seg { a: P2; b: P2; r: number }
 
@@ -181,7 +182,7 @@ export function layoutDomain(w: World, road: RoadInfo, seed: number): Layout {
   for (let i = 0; i < 4; i++) paintCircle(w, hub[0], hub[1] - 10, 55, Surf.Meadow, { only: [Surf.Rock, Surf.Forest, Surf.Sand] });
   const clubhouse = { x: hub[0], z: hub[1] - 22, rot: 0 };
   const parking = { x: hub[0], z: hub[1] + 14, rot: 0 };
-  const putting: P2 = [hub[0] + 34, hub[1] - 30];
+  const putting: P2 = [hub[0] + 38, hub[1] - 30];
 
   // practice : couloir de 230 m depuis le club-house dans une direction libre
   let practice = { x: hub[0] - 50, z: hub[1] - 10, rot: 0, dir: [0, -1] as P2 };
@@ -209,11 +210,12 @@ export function layoutDomain(w: World, road: RoadInfo, seed: number): Layout {
   const axes: P2[] = [[0, 1], [1, 0], [0, -1], [-1, 0]];
   practice.dir = axes[practice.rot];
   // putting green : premier emplacement au sec, à l'écart du bâtiment du practice et de son aire
-  const spots: P2[] = [[34, -30], [-34, -30], [34, -50], [-34, -50], [12, -56], [-12, -56]];
+  // (à 38 m, le club-house garde la place de s'agrandir jusqu'à son dernier niveau)
+  const spots: P2[] = [[38, -30], [-38, -30], [38, -50], [-38, -50], [34, -50], [-34, -50], [12, -56], [-12, -56]];
   // puis, si rien ne convient, tout autour du club-house, sans toucher ni le bâtiment, ni le parking, ni la route d'accès
   for (let r = 36; r <= 66; r += 6) for (let a = 0; a < 6.28; a += 0.26) {
     const dx = Math.cos(a) * r, dz = Math.sin(a) * r - 8;
-    if ((Math.abs(dx) < 33 && Math.abs(dz + 22) < 28) || (Math.abs(dx) < 42 && Math.abs(dz - 14) < 28)) continue;
+    if ((Math.abs(dx) < 37 && Math.abs(dz + 22) < 28) || (Math.abs(dx) < 42 && Math.abs(dz - 14) < 28)) continue;
     if (road.access.some((q) => Math.hypot(q[0] - hub[0] - dx, q[1] - hub[1] - dz) < 22)) continue;
     spots.push([dx, dz]);
   }
@@ -256,8 +258,13 @@ export function layoutDomain(w: World, road: RoadInfo, seed: number): Layout {
   sculpt(w, putting[0], putting[1], 16, 'flatten', 0.8, heightAt(w, putting[0], putting[1]));
   paintBlob(w, putting[0], putting[1], 11, Surf.Green, 99, [Surf.Path, Surf.Road]);
   // chemins : club-house → départ 1, green → départ suivant, green 9 → club-house
-  layPaths(w, holes, [hub[0], hub[1] - 34], [hub[0], hub[1] - 34]);
-  paintPath(w, [hub[0], hub[1] - 30], [practice.x, practice.z]);
+  const ch = siteOf('clubhouse', clubhouse.x, clubhouse.z), pk = siteOf('parking', parking.x, parking.z), pr = siteOf('practice', practice.x, practice.z, practice.rot), pu = siteOf('putting', putting[0], putting[1]);
+  const terrace = { x: ch.x, z: ch.z - ch.d / 2 - 4.4, w: ch.w, d: 9, rot: 0 };
+  // les bâtiments ne sont pas encore posés : leurs emprises sont réservées le temps de tracer les allées
+  rebuildOcc(w, [ch, pk, pr, pu, terrace].map((b, id) => ({ x: b.x, z: b.z, w: b.w, d: b.d, rot: b.rot, id })));
+  paveHub(w, ch);
+  linkHub(w, ch, [pu, pr]);
+  layPaths(w, holes, plaza(ch), plaza(ch));
 
   // hangar d'entretien : en lisière, à 110-180 m du club-house
   let barn = { x: hub[0] + 90, z: hub[1] - 10, rot: 0 };
@@ -273,7 +280,7 @@ export function layoutDomain(w: World, road: RoadInfo, seed: number): Layout {
   }
   sculpt(w, barn.x, barn.z, 18, 'flatten', 1, heightAt(w, barn.x, barn.z));
   clearTrees(w, barn.x, barn.z, 16);
-  paintPath(w, [hub[0], hub[1] - 10], [barn.x, barn.z]);
+  linkHub(w, ch, [siteOf('barn', barn.x, barn.z, barn.rot)]);
   reopenWater(w, wet);
   return { holes, clubhouse, parking, practice, putting, barn };
 }

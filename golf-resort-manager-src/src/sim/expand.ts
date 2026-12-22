@@ -1,12 +1,13 @@
 // Agrandissement du parcours (9 → 18 → 27 → 36 trous) sans recommencer la partie : étude du tracé sur les terres
 // voisines (achat des parcelles nécessaires), chiffrage, puis travaux (dessin des trous, chemins, entretien initial).
+import { plaza } from './garden';
 import { Rng } from '../core/rng';
 import type { GameState } from './state';
 import { msg, nextId, courseHoles } from './state';
 import { Hole, P2, route, polyLen, pointAlong, paintHole, layPaths, holeLength, newCondition, plantParkland } from './course';
 import { tryLayout, okGround, dry, Seg, pinFor } from './coursegen';
 import { PN, PARCEL, CELL, World, clearTreesAround } from './world';
-import { AXES, findB, door } from './places';
+import { AXES, findB } from './places';
 import { parcelPrice } from './editor';
 import { spend, fmtEur } from './economy';
 
@@ -101,7 +102,7 @@ export function applyExpansion(s: GameState, plan: ExpansionPlan): string | null
   }
   const added = courseHoles(s).slice(first);
   const ch = findB(s, 'clubhouse');
-  const hubDoor: P2 = ch ? door(ch) : s.road.hub;
+  const hubDoor: P2 = ch ? plaza(ch) : s.road.hub;
   layPaths(w, added, hubDoor, hubDoor);
   plantParkland(w, added, s.seed + s.time.day);
   for (const b of s.buildings) clearTreesAround(w, b, 1);

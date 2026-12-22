@@ -1,6 +1,7 @@
 // Outils de construction et d'architecture : bâtiments (pose, amélioration, démolition), achat de parcelles,
 // peinture des surfaces de jeu, terraformage, plantations, création et modification des trous. Tout est payant
 // en carrière et vérifié (terrain possédé, eau, chevauchements, pente).
+import { paveHub } from './garden';
 import { BUILDINGS, BuildingType } from '../data/buildings';
 import { envById, TREE_KINDS, TreeSpecies } from '../data/environments';
 import type { GameState, Building } from './state';
@@ -85,22 +86,41 @@ export function placeBuilding(s: GameState, type: BuildingType, x: number, z: nu
 
 export function upgradeCost(b: Building) { const def = BUILDINGS[b.type]; return b.level < def.levels.length ? def.levels[b.level].cost : null; }
 
+/** place la plus proche (10 m au plus) où le bâtiment tient avec ses dimensions actuelles, à 1,5 m au moins de ses voisins */
+function roomFor(s: GameState, b: Building): [number, number] | null {
+  const [hw, hd] = b.rot % 2 ? [b.d / 2, b.w / 2] : [b.w / 2, b.d / 2], w = s.world;
+  const others = s.buildings.filter((o) => o.id !== b.id);
+  // un voisin déjà plus proche que 1,5 m avant les travaux peut le rester, sans jamais se chevaucher
+  const fits = (x: number, z: number, gap: number) => {
+    if (others.some((o) => { const g = footprintGap(o, { ...b, x, z }); return g <= 0 || g < gap; })) return false;
+    for (let dz = -hd; dz <= hd; dz += 2) for (let dx = -hw; dx <= hw; dx += 2) {
+      const px = x + dx, pz = z + dz, k = Math.floor(pz / CELL) * N + Math.floor(px / CELL), f = w.surf[Math.floor(pz / SCELL) * SN + Math.floor(px / SCELL)];
+      if (!ownedAt(w, px, pz) || w.water[k] !== NO_WATER) return false;
+      if ((x !== b.x || z !== b.z) && (f === Surf.Road || f === Surf.Green || f === Surf.Tee || f === Surf.Bunker || f === Surf.Fairway)) return false;
+    }
+    return true;
+  };
+  const tries: [number, number][] = [];
+  // le parking (voitures garées), le practice (aire tracée au sol) et les greens ne se déplacent pas
+  if (b.walkable || b.type === 'practice') tries.push([0, 0]);
+  else for (let dz = -10; dz <= 10; dz++) for (let dx = -10; dx <= 10; dx++) if (Math.hypot(dx, dz) <= 10) tries.push([dx, dz]);
+  tries.sort((p, q) => Math.hypot(p[0], p[1]) - Math.hypot(q[0], q[1]));
+  for (const gap of [1.5, 0]) for (const [dx, dz] of tries) if (fits(b.x + dx, b.z + dz, gap)) return [b.x + dx, b.z + dz];
+  return null;
+}
+
 export function upgradeBuilding(s: GameState, id: number): string | null {
   const b = s.buildings.find((x) => x.id === id); if (!b) return 'Bâtiment introuvable';
   const def = BUILDINGS[b.type];
   if (b.level >= def.levels.length) return 'Niveau maximal atteint';
   const L = def.levels[b.level];
   if (!canPay(s, L.cost)) return `Trésorerie insuffisante (${fmtEur(L.cost)})`;
-  // l'agrandissement doit tenir sur le terrain
-  const old = { w: b.w, d: b.d };
+  // l'agrandissement doit tenir sur le terrain ; un voisin trop proche décale un peu le bâtiment plutôt que de l'interdire
+  const old = { x: b.x, z: b.z, w: b.w, d: b.d };
   b.w = L.w; b.d = L.d;
-  const [hw, hd] = b.rot % 2 ? [b.d / 2, b.w / 2] : [b.w / 2, b.d / 2];
-  for (let dz = -hd; dz <= hd; dz += 2) for (let dx = -hw; dx <= hw; dx += 2) {
-    const px = b.x + dx, pz = b.z + dz;
-    const o = s.world.occ[Math.floor(pz / CELL) * N + Math.floor(px / CELL)];
-    if (!ownedAt(s.world, px, pz) || (o >= 0 && o !== b.id) || s.world.water[Math.floor(pz / CELL) * N + Math.floor(px / CELL)] !== NO_WATER) { b.w = old.w; b.d = old.d; return 'Pas assez de place pour agrandir ce bâtiment'; }
-  }
-  if (s.buildings.some((o) => o.id !== b.id && footprintGap(o, b) <= 0)) { b.w = old.w; b.d = old.d; return 'Pas assez de place pour agrandir ce bâtiment'; }
+  const at = roomFor(s, b);
+  if (!at) { Object.assign(b, old); return 'Pas assez de place pour agrandir ce bâtiment'; }
+  b.x = at[0]; b.z = at[1];
   pay(s, 'construction', L.cost);
   b.level++; b.condition = 100;
   terrace(s, b, 2);
@@ -108,6 +128,7 @@ export function upgradeBuilding(s: GameState, id: number): string | null {
   clearTreesAround(s.world, b, 1);
   if (b.type === 'parking') for (let dz = -b.d / 2; dz <= b.d / 2; dz += 2) for (let dx = -b.w / 2; dx <= b.w / 2; dx += 2) paintCircle(s.world, b.x + (b.rot % 2 ? dz : dx), b.z + (b.rot % 2 ? dx : dz), 1.5, Surf.Parking, { keep: [Surf.Water] });
   rebuildOcc(s.world, s.buildings);
+  if (b.type === 'clubhouse') paveHub(s.world, b); // le parvis et l'allée du tour suivent la nouvelle taille
   msg(s, 'good', `${def.name} amélioré : ${L.label}.`);
   return null;
 }

@@ -4,7 +4,7 @@ import type * as THREE from 'three';
 import { newGame } from './sim/state';
 import { step } from './sim/tick';
 import { Engine } from './render/engine';
-import { canPlace, placeBuilding } from './sim/editor';
+import { canPlace, placeBuilding, upgradeBuilding } from './sim/editor';
 import { BUILDINGS } from './data/buildings';
 import { planExpansion, applyExpansion } from './sim/expand';
 const q = new URLSearchParams(location.search);
@@ -32,6 +32,8 @@ if (q.get('place')) {
 }
 while (s.time.sec < until) step(s, 1);
 // ?clock=22 : avance l'horloge sans simuler (contrôle de l'éclairage de nuit)
+// ?up=1 : bâtiments de départ à leur dernier niveau
+if (q.get('up')) { s.mode = 'sandbox'; for (const b of s.buildings) while (b.level < BUILDINGS[b.type].levels.length) { const r = upgradeBuilding(s, b.id); if (r) { console.error(b.type, r); break; } } }
 if (q.get('clock')) s.time.sec = Number(q.get('clock')) * 3600;
 const e = new Engine(document.getElementById('c') as HTMLCanvasElement, s, (q.get('q') as 'ultra') ?? 'balanced');
 e.resize();
