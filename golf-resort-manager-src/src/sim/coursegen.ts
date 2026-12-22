@@ -24,7 +24,8 @@ const LEN: Record<number, [number, number]> = { 3: [135, 185], 4: [300, 375], 5:
 function segDist(p: P2, s: Seg) {
   const dx = s.b[0] - s.a[0], dz = s.b[1] - s.a[1], L2 = dx * dx + dz * dz;
   const t = L2 > 0 ? Math.max(0, Math.min(1, ((p[0] - s.a[0]) * dx + (p[1] - s.a[1]) * dz) / L2)) : 0;
-  return Math.hypot(p[0] - s.a[0] - dx * t, p[1] - s.a[1] - dz * t);
+  const ex = p[0] - s.a[0] - dx * t, ez = p[1] - s.a[1] - dz * t;
+  return Math.sqrt(ex * ex + ez * ez); // Math.hypot est plusieurs fois plus lent, et cette fonction est appelée des millions de fois
 }
 
 export function okGround(w: World, p: P2, margin: number) {
@@ -34,8 +35,10 @@ export function okGround(w: World, p: P2, margin: number) {
   return true;
 }
 
+const RING: P2[] = []; for (let a = 0; a < 6.28; a += 0.8) RING.push([Math.cos(a), Math.sin(a)]);
 export function dry(w: World, p: P2, r: number) {
-  for (let a = 0; a < 6.28; a += 0.8) for (const rr of [0, r * 0.5, r]) if (waterAt(w, p[0] + Math.cos(a) * rr, p[1] + Math.sin(a) * rr) !== NO_WATER) return false;
+  if (waterAt(w, p[0], p[1]) !== NO_WATER) return false;
+  for (const [c, s] of RING) if (waterAt(w, p[0] + c * r * 0.5, p[1] + s * r * 0.5) !== NO_WATER || waterAt(w, p[0] + c * r, p[1] + s * r) !== NO_WATER) return false;
   return true;
 }
 

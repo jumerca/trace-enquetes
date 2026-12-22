@@ -1,6 +1,6 @@
 // Simulation accélérée hors du fil principal ; le résultat est recopié dans l'état existant (le moteur 3D
 // garde ses références). Repli sur le fil principal si les Web Workers ne sont pas disponibles.
-import type { GameState } from './state';
+import { newGame, type GameState, type NewGameOptions } from './state';
 import { skipToNextDay } from './tick';
 
 /** simulation sur le fil principal, un jour à la fois : l'affichage respire entre deux jours */
@@ -8,21 +8,35 @@ async function onMainThread(s: GameState, days: number, onProgress: (p: number) 
   for (let d = 0; d < days && !s.gameOver; d++) { skipToNextDay(s); onProgress((d + 1) / days); await new Promise((r) => setTimeout(r, 0)); }
 }
 
-export async function advanceDays(s: GameState, days: number, onProgress: (p: number) => void): Promise<void> {
+/** crée un domaine sans figer l'écran ; si un terrain ne permet pas d'implanter le parcours, on en tire un autre */
+export async function createGame(o: NewGameOptions): Promise<GameState> {
+  let last: unknown = null;
+  for (let k = 0; k < 5; k++) {
+    const opt = { ...o, seed: (o.seed + k * 7919) >>> 0 };
+    try { return (await inWorker({ create: opt }, () => undefined)) ?? newGame(opt); } catch (x) { last = x; }
+  }
+  throw last;
+}
+
+/** exécute une demande dans un Web Worker ; null si le navigateur ou l'hébergeur les refuse (rien n'a été calculé) */
+async function inWorker(msg: object, onProgress: (p: number) => void): Promise<GameState | null> {
   let w: Worker | null = null;
   // le navigateur ou l'hébergeur peut refuser les Web Workers : l'état n'a pas été touché, on reprend ici sans rien perdre
   try { w = typeof Worker === 'undefined' ? null : new Worker(new URL('./worker.ts', import.meta.url), { type: 'module' }); } catch { w = null; }
-  if (!w) return onMainThread(s, days, onProgress);
+  if (!w) return null;
   const wk = w;
-  let r: GameState | null;
   try {
-    r = await new Promise<GameState | null>((res, rej) => {
+    return await new Promise<GameState | null>((res, rej) => {
       let alive = false;
       wk.onmessage = (e) => { alive = true; const m = e.data; if (m.error) rej(new Error(m.error)); else if (m.done) res(m.s); else onProgress(m.progress); };
       wk.onerror = (e) => { if (alive) rej(new Error(e.message || 'Erreur du Web Worker')); else res(null); };
-      wk.postMessage({ s, days });
+      wk.postMessage(msg);
     });
   } finally { wk.terminate(); }
+}
+
+export async function advanceDays(s: GameState, days: number, onProgress: (p: number) => void): Promise<void> {
+  const r = await inWorker({ s, days }, onProgress);
   if (r) merge(s, r); else await onMainThread(s, days, onProgress);
 }
 

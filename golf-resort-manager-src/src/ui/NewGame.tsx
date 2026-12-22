@@ -1,7 +1,8 @@
 // Création d'une partie : environnement (identité et contraintes), mode de jeu, nom du domaine.
 import { useState } from 'react';
 import { ENVIRONMENTS } from '../data/environments';
-import { newGame, GameState, Mode } from '../sim/state';
+import type { GameState, Mode } from '../sim/state';
+import { createGame } from '../sim/remote';
 import { newCareerId, saveGame } from '../save/save';
 import { Icon } from './icons';
 
@@ -22,10 +23,12 @@ export function NewGame({ onBack, onStart }: { onBack: () => void; onStart: (s: 
   const [mode, setMode] = useState<Mode | 'rescue'>('career');
   const [name, setName] = useState('Golf du Domaine');
   const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState('');
   const start = () => {
-    setBusy(true);
+    setBusy(true); setErr('');
     setTimeout(async () => {
-      const s = newGame({ envId: env, seed: Math.floor(Math.random() * 1e9), name: name.trim() || 'Golf du Domaine', mode: mode === 'rescue' ? 'scenario' : mode, scenario: mode === 'rescue' ? 'rescue' : undefined });
+      let s: GameState;
+      try { s = await createGame({ envId: env, seed: Math.floor(Math.random() * 1e9), name: name.trim() || 'Golf du Domaine', mode: mode === 'rescue' ? 'scenario' : mode, scenario: mode === 'rescue' ? 'rescue' : undefined }); } catch { setBusy(false); setErr('Ce terrain n\'a pas pu être créé. Touchez à nouveau « Créer le domaine » pour en essayer un autre.'); return; }
       s.careerId = newCareerId();
       try { await saveGame(s, s.careerId); } catch { /* la sauvegarde reste possible plus tard */ }
       onStart(s);
@@ -66,7 +69,8 @@ export function NewGame({ onBack, onStart }: { onBack: () => void; onStart: (s: 
           <label htmlFor="dn">3. Nom du domaine</label>
           <input id="dn" value={name} maxLength={40} onChange={(e) => setName(e.target.value)} />
         </div>
-        <button className="btn" style={{ minWidth: 240, minHeight: 50 }} disabled={busy} onClick={start}>{busy ? 'Génération du domaine…' : 'Créer le domaine'}</button>
+        <button className="btn" style={{ minWidth: 240, minHeight: 50 }} disabled={busy} onClick={start}>{busy ? <><span className="spin" />Génération du domaine…</> : 'Créer le domaine'}</button>
+        {err && <p role="alert" style={{ color: '#B3261E', marginTop: 10 }}>{err}</p>}
       </div>
     </div>
   );

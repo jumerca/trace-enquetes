@@ -35,6 +35,42 @@ export function polyLen(pl: P2[]) {
   return s;
 }
 
+/** ligne de tonte d'un trou : le tracé, chaque virage arrondi en un arc aussi large que les segments le permettent */
+export function mowLine(h: Hole): P2[] {
+  const pl = route(h), out: P2[] = [pl[0]];
+  for (let i = 1; i < pl.length - 1; i++) {
+    const p = pl[i], a = sub(p, pl[i - 1]), b = sub(pl[i + 1], p), la = Math.hypot(a[0], a[1]), lb = Math.hypot(b[0], b[1]);
+    if (la < 1 || lb < 1) continue;
+    const u: P2 = [a[0] / la, a[1] / la], v: P2 = [b[0] / lb, b[1] / lb];
+    const turn = Math.atan2(u[0] * v[1] - u[1] * v[0], u[0] * v[0] + u[1] * v[1]);
+    if (Math.abs(turn) < 0.01) { out.push(p); continue; }
+    // arc tangent aux deux segments, à la distance t du virage
+    const t = Math.min(0.45 * la, 0.45 * lb, 80), R = t / Math.tan(Math.abs(turn) / 2), sg = Math.sign(turn);
+    const c: P2 = [p[0] - u[0] * t - u[1] * sg * R, p[1] - u[1] * t + u[0] * sg * R];
+    const n = Math.max(2, Math.ceil(Math.abs(turn) / 0.04)), a0 = Math.atan2(p[1] - u[1] * t - c[1], p[0] - u[0] * t - c[0]);
+    for (let k = 0; k <= n; k++) { const an = a0 + (turn * k) / n; out.push([c[0] + Math.cos(an) * R, c[1] + Math.sin(an) * R]); }
+  }
+  out.push(pl[pl.length - 1]);
+  return out;
+}
+
+/** distance (au carré) à une ligne et écart latéral signé (positif à gauche du sens de jeu) ; les deux bouts sont prolongés */
+export function lateral(pl: P2[], x: number, z: number): { d2: number; lat: number } {
+  let d2 = Infinity, lat = 0;
+  const m = pl.length - 1;
+  for (let i = 0; i < m; i++) {
+    const ax = pl[i][0], az = pl[i][1], dx = pl[i + 1][0] - ax, dz = pl[i + 1][1] - az, L2 = dx * dx + dz * dz;
+    if (L2 < 1e-9) continue;
+    const tr = ((x - ax) * dx + (z - az) * dz) / L2, t = tr < 0 ? 0 : tr > 1 ? 1 : tr;
+    const ex = x - ax - dx * t, ez = z - az - dz * t, d = ex * ex + ez * ez;
+    if (d >= d2) continue;
+    const cr = dx * (z - az) - dz * (x - ax);
+    d2 = d;
+    lat = (i === 0 && tr < 0) || (i === m - 1 && tr > 1) ? cr / Math.sqrt(L2) : Math.sign(cr) * Math.sqrt(d);
+  }
+  return { d2, lat };
+}
+
 export const holeLength = (h: Hole) => polyLen(route(h));
 
 /** par usuel en fonction de la longueur (repères messieurs) */
@@ -342,7 +378,10 @@ function routeAround(w: World, a: P2, b: P2): P2[] {
   const lo = [Math.max(0, Math.min(ia, ib) - 30), Math.max(0, Math.min(ja, jb) - 30)], hi = [Math.min(N - 1, Math.max(ia, ib) + 30), Math.min(N - 1, Math.max(ja, jb) + 30)];
   const W = hi[0] - lo[0] + 1, H = hi[1] - lo[1] + 1;
   const g = new Float32Array(W * H).fill(Infinity), came = new Int32Array(W * H).fill(-1), done = new Uint8Array(W * H);
-  const cost = (i: number, j: number) => {
+  // le coût d'une case est demandé jusqu'à huit fois : il est calculé une seule fois
+  const memo = new Float64Array(W * H).fill(-1);
+  const cost = (i: number, j: number) => { const q = (j - lo[1]) * W + (i - lo[0]); return memo[q] >= 0 ? memo[q] : (memo[q] = cellCost(i, j)); };
+  const cellCost = (i: number, j: number) => {
     const k = j * N + i;
     if (w.occ[k] >= 0) return Infinity;
     if (w.water[k] !== NO_WATER) return isBridge(w, i, j) ? 0.6 : 26; // passerelle : franchissement court privilégié

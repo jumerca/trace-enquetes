@@ -61,6 +61,8 @@ h1, h2, h3, h4 { font-family: var(--display); font-weight: 600; margin: 0; lette
 .title .menu .btn { width: 100%; min-height: 54px; font-size: 18px; border-radius: 18px; }
 .title .menu .btn.ghost { color: var(--forest); }
 .title .foot { position: absolute; bottom: 14px; left: 0; right: 0; text-align: center; font-family: var(--display); font-weight: 600; font-size: 12px; letter-spacing: .14em; color: #fff; text-shadow: var(--outline); }
+@keyframes spin { to { transform: rotate(360deg); } }
+.spin { display: inline-block; width: 18px; height: 18px; margin-right: 10px; border-radius: 50%; border: 3px solid rgba(255,255,255,.45); border-top-color: #fff; animation: spin .8s linear infinite; vertical-align: -4px; }
 @keyframes rise { from { opacity: 0; transform: translateY(18px) scale(.98); } to { opacity: 1; transform: none; } }
 
 .sheet { position: fixed; inset: 0; background: var(--bg); overflow-y: auto; touch-action: pan-y; user-select: text; }

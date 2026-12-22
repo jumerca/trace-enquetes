@@ -7,7 +7,7 @@ import { nextId, msg, makeStaff, courseHoles } from './state';
 import { findB, door, porch, barCounter, vehicleBay, toWorld, practiceBays, terraceSeats } from './places';
 import { walkTo, moveAlong, WALK } from './agents';
 import { findPath, vehicleCost } from './nav';
-import { route, pointAlong, polyLen, projectOnRoute, P2 } from './course';
+import { mowLine, pointAlong, polyLen, projectOnRoute, P2 } from './course';
 import { BUILDINGS } from '../data/buildings';
 
 const MOWER = 3.2;
@@ -152,7 +152,7 @@ function machine(s: GameState, kind: Vehicle['kind']): Vehicle | null {
 /** trajets de tonte : allers-retours parallèles au tracé du fairway, puis passes croisées sur le green */
 function mowLanes(s: GameState, holeId: number): P2[] {
   const h = s.holes.find((x) => x.id === holeId)!;
-  const pl = route(h), L = polyLen(pl);
+  const pl = mowLine(h), L = polyLen(pl); // la même ligne arrondie que les bandes dessinées au sol
   const start = h.par === 3 ? L - h.greenR - 18 : Math.min(L * 0.32, 110);
   const pts: P2[] = [];
   const lanes = h.par === 3 ? 2 : 6;

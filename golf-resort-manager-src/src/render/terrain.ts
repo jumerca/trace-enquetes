@@ -34,6 +34,8 @@ export class TerrainView {
   private roughK = { value: new THREE.Vector3(1, 1, 1) };
   maskA: THREE.DataTexture;
   maskB: THREE.DataTexture;
+  /** écart latéral à la ligne de tonte (bandes des fairways) */
+  maskL: THREE.DataTexture;
   masks: Masks;
   terrainU: Record<string, THREE.IUniform>;
 
@@ -57,9 +59,11 @@ export class TerrainView {
     const mk = buildMasks(s);
     const mtex = (d: Uint8Array) => { const t = new THREE.DataTexture(d as Uint8Array<ArrayBuffer>, SN, SN, THREE.RGBAFormat); t.magFilter = THREE.LinearFilter; t.minFilter = THREE.LinearFilter; t.generateMipmaps = false; t.needsUpdate = true; return t; };
     this.maskA = mtex(mk.a); this.maskB = mtex(mk.b); this.masks = mk;
+    this.maskL = new THREE.DataTexture(mk.lat as Uint16Array<ArrayBuffer>, SN, SN, THREE.RedFormat, THREE.HalfFloatType);
+    this.maskL.magFilter = THREE.LinearFilter; this.maskL.minFilter = THREE.LinearFilter; this.maskL.generateMipmaps = false; this.maskL.needsUpdate = true;
     const P = envById(s.envId).palette;
     this.terrainU = {
-      mA: { value: this.maskA }, mB: { value: this.maskB }, uSand: { value: new THREE.Color(P.sand).lerp(new THREE.Color('#F7E0A0'), 0.6) }, uPath: { value: new THREE.Color('#E8D6AE') }, uRoad: { value: new THREE.Color('#525B6B') },
+      mA: { value: this.maskA }, mB: { value: this.maskB }, mL: { value: this.maskL }, uSand: { value: new THREE.Color(P.sand).lerp(new THREE.Color('#F7E0A0'), 0.6) }, uPath: { value: new THREE.Color('#E8D6AE') }, uRoad: { value: new THREE.Color('#525B6B') },
       uSnow: { value: 0 }, uFair: { value: new THREE.Color('#8FD866') }, uGreenCol: { value: new THREE.Color('#A4E77E') }, uTee: { value: new THREE.Color('#92DA68') }, uDead: { value: new THREE.Color('#B8A85E') }, uIdx: { value: this.turfIdx }, uHH: { value: this.healthU }, uRoughK: this.roughK, uTime: this.uniforms.uTime, uCloud: { value: 0 }, uWind: { value: new THREE.Vector2(1, 0) },
     };
     this.material.onBeforeCompile = (sh) => {
@@ -68,7 +72,7 @@ export class TerrainView {
       sh.fragmentShader = sh.fragmentShader
         .replace('#include <common>', `#include <common>
 varying vec3 vWp;
-uniform sampler2D mA; uniform sampler2D mB; uniform sampler2D uIdx; uniform vec2 uHH[${MAX_HOLES}]; uniform vec3 uFair; uniform vec3 uGreenCol; uniform vec3 uTee; uniform vec3 uDead; uniform vec3 uSand; uniform vec3 uPath; uniform vec3 uRoad; uniform float uSnow; uniform vec3 uRoughK; uniform float uTime; uniform float uCloud; uniform vec2 uWind;
+uniform sampler2D mA; uniform sampler2D mB; uniform highp sampler2D mL; uniform sampler2D uIdx; uniform vec2 uHH[${MAX_HOLES}]; uniform vec3 uFair; uniform vec3 uGreenCol; uniform vec3 uTee; uniform vec3 uDead; uniform vec3 uSand; uniform vec3 uPath; uniform vec3 uRoad; uniform float uSnow; uniform vec3 uRoughK; uniform float uTime; uniform float uCloud; uniform vec2 uWind;
 float edge(float v, float t){ float w = max(fwidth(v) * 0.8, 0.004); return smoothstep(t - w, t + w, v); }
 // bandes filtrées : transition sur un pixel, fondu vers la moyenne quand elles deviennent plus fines qu'un pixel
 float band(float v){ float w = fwidth(v); float t = abs(fract(v) - 0.5) * 2.0; float b = clamp((t - 0.5) / max(w * 2.0, 1e-4) + 0.5, 0.0, 1.0); return mix(b, 0.5, smoothstep(0.2, 0.45, w)); }
@@ -135,7 +139,7 @@ float vn(vec2 p){ vec2 i = floor(p), f = fract(p); f = f*f*(3.0-2.0*f); return m
   // ---- gazons tondus : fairway, premier rough, avant-green, green, départ
   vec3 fair = mix(uDead, uFair, hk), green = mix(uDead, uGreenCol, hk), tee = mix(uDead, uTee, hk);
   float cAx = dot(vWp.xz, ax), cPx = dot(vWp.xz, px);
-  float fband = band(cPx / 7.5);                                      // bandes dans l'axe du trou
+  float fband = band(texture2D(mL, uv).r / 7.5);                      // bandes qui suivent la ligne du trou, virages compris
   float gband = band((cAx + cPx) / 4.0) + band((cAx - cPx) / 4.0);    // croisillon des greens
   float tband = band(cAx / 2.2);
   float alive = step(0.02, health);
@@ -223,7 +227,7 @@ float vn(vec2 p){ vec2 i = floor(p), f = fract(p); f = f*f*(3.0-2.0*f); return m
     if (this.turfIdx) { writeTurfIndex(this.turf, this.turfIdx.image.data as Uint8Array); this.turfIdx.needsUpdate = true; }
     this.refreshHealth();
     buildMasks(this.s, this.masks);
-    this.maskA.needsUpdate = true; this.maskB.needsUpdate = true;
+    this.maskA.needsUpdate = true; this.maskB.needsUpdate = true; this.maskL.needsUpdate = true;
     this.terrainU.uSnow.value = this.s.snowCover;
   }
 
